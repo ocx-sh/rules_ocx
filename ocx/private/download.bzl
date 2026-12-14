@@ -102,7 +102,7 @@ def fetch_ocx_binary(ctx, version, triple = "", dist_manifest = None):
         reported = ctx.execute([ctx.path(local), "version"], environment = env, timeout = 30)
         if hasattr(ctx, "delete"):  # a module_ctx has no delete()
             ctx.delete(ctx.path("local_version_home"))
-        err = local_binary_version_error(reported.return_code, reported.stdout)
+        err = local_binary_version_error(reported.return_code, reported.stdout, reported.stderr)
         if err:
             fail(err)
         return ctx.path(local)

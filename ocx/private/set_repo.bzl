@@ -287,12 +287,15 @@ def package_pinned(package):
     """
     return "@sha256:" in package and is_sha256(package.split("@sha256:")[-1])
 
+_MANIFEST_GONE_CODES = [69, 75, 79]
+
 def vendor_failure(args, code, stderr, kind = "", hub = ""):
     """The failure text of one ocx run, "" on exit 0 (pure).
 
     A failed fetch of a `tag` or `pinned` set adds the hint that the pinned
-    platform manifest may be gone from the registry, except on exit 65: that
-    text names the package and its cause, which the hint would hide.
+    platform manifest may be gone from the registry on exit 69, 75 or 79 only
+    (the registry did not answer, or has no such manifest): any other code
+    names its own cause, which the hint would hide.
 
     Args:
         args: the argv after the binary.
@@ -308,7 +311,7 @@ def vendor_failure(args, code, stderr, kind = "", hub = ""):
         return ""
     hint = SYSEXIT_HINTS.get(code)
     text = "ocx {} failed (exit {}): {}{}".format(" ".join(args), code, stderr.strip(), "\nhint: " + hint if hint else "")
-    if kind in ["tag", "pinned"] and code != 65:
+    if kind in ["tag", "pinned"] and code in _MANIFEST_GONE_CODES:
         fix = "run bazel mod deps --lockfile_mode=update --repo_env=RULES_OCX_UPDATE={}".format(hub) if kind == "tag" else "pin another digest in the identifier"
         text += "\nhint: the platform manifest MODULE.bazel.lock pins for '{}' may be gone from the registry; {}".format(hub, fix)
     return text

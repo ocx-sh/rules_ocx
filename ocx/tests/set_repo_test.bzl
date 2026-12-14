@@ -203,7 +203,12 @@ def _failure_test_impl(ctx):
     fixes = {"tag": "run bazel mod deps --lockfile_mode=update --repo_env=RULES_OCX_UPDATE=jq", "pinned": "pin another digest in the identifier"}
     for kind, fix in fixes.items():
         asserts.true(env, head + fix in vendor_failure(["vendor"], 69, "unreachable", kind, "jq"), "{}: the registry hint for exit 69".format(kind))
-    asserts.false(env, head in vendor_failure(["vendor"], 65, "no binary", "tag", "jq"), "no hint on exit 65")
+    for code in [75, 79]:
+        asserts.true(env, head + fixes["tag"] in vendor_failure(["vendor"], code, "gone", "tag", "jq"), "the registry hint for exit {}".format(code))
+
+    # Any other code names its own cause, which the hint would hide.
+    for code in [64, 65, 74, 77, 78, 80, 81, 82]:
+        asserts.false(env, head in vendor_failure(["vendor"], code, "its own cause", "tag", "jq"), "no hint on exit {}".format(code))
     asserts.false(env, head in vendor_failure(["vendor"], 69, "unreachable", "project", "jq"), "no hint under project")
     asserts.false(env, head in vendor_failure(["vendor"], 69, "unreachable", "index", "jq"), "no hint under index")
     return unittest.end(env)

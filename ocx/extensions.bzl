@@ -193,10 +193,14 @@ def _snapshot_files(mctx, tag):
     return inputs.files
 
 def _hint(kind, tag):
-    """The hint of a failed resolve of a `tag` or `index` declaration: exit code -> text."""
+    """The hint of a failed resolve of a `tag` or `index` declaration: exit code -> text.
+
+    A `tag` answers 69, 75 and 81 (the registry was unreachable or offline); an
+    `index` answers 81 (the snapshot has no entry).
+    """
 
     def hint(code):
-        if kind == "tag":
+        if kind == "tag" and code in [69, 75, 81]:
             return "MODULE.bazel.lock holds no digests for '{}'; resolve the tag once online and commit MODULE.bazel.lock, pin a digest in the identifier, or give the package an index snapshot".format(tag.name)
         if kind == "index" and code == 81:
             return "the index snapshot {} has no entry for {}; run bazel run @{}//:update".format(tag.index, tag.package, tag.name)

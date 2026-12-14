@@ -114,80 +114,95 @@ CONFIG_TAIL = ("; if the error above names a setting instead, ocx refused it —
                "host resolving to a private address (allow it in " +
                "[registries.\"<ns>\"].trusted_hosts), or a config.toml / ocx.toml value")
 
+# `ocx.policy(allow_unverified = True)` sets OCX_NO_VERIFY. A system config that
+# requires signatures for the registry refuses it (exit 81, `no_verify_refused`),
+# so the route is offered with that caveat wherever a failed verification lands.
+UNVERIFIED_ROUTE = ("or accept unverified content with ocx.policy(allow_unverified = True) in " +
+                    "MODULE.bazel (a system config that requires signatures refuses it with exit 81)")
+
+# One entry per exit code a repository rule can reach: `vendor`, `package
+# vendor`, each also with --manifest-only, and `ocx version`. 83 to 87 are
+# numbers ocx never assigns, 88 is raised only by --check, which no rule runs,
+# and 1 is the unclassified failure: none has an entry.
 SYSEXIT_HINTS = {
-    64: ("usage error — rules_ocx needs ocx " + MIN_OCX_VERSION +
-         " or newer; pin one with ocx.download(version = '…') in MODULE.bazel, or upgrade rules_ocx"),
-    # Tier-neutral: the package tier has no lockfile, so a malformed reference
-    # or digest is named first and 'ocx lock' offered as the project-tier case.
-    # A package layer refused at extraction (a path escaping its root, a
-    # symlink ladder, a hard link out) is 65: the artifact is hostile or
-    # corrupt, so it never clears on retry.
-    65: ("data error — a malformed reference or digest; a package layer ocx refused to " +
-         "extract (it escapes its root — a hostile or corrupt artifact, report it to the " +
-         "publisher); in a project, a lockfile out of date with ocx.toml ('ocx lock', then " +
-         "commit)" + CA_FILE_TAIL),
-    # A guarded registry or Sigstore host that does not resolve is 69, and so is
-    # a TLS certificate refusal, never a retried 75.
-    69: ("a required service or registry is unavailable — its host did not resolve, or its " +
-         "TLS certificate was refused (behind an intercepting proxy, export " +
-         "OCX_EXTRA_CA_CERTS or set extra_ca_certs in config.toml); check network, " +
-         "OCX_MIRRORS, and registry auth"),
+    # Argv: an identifier or platform that does not parse, or a group or binding
+    # the declaration names that ocx.toml does not hold.
+    64: ("usage error — ocx refused the command line: a package identifier or platform that does " +
+         "not parse (an uppercase repository, an unknown os or architecture), or a group or " +
+         "binding that ocx.toml does not declare or no selected group holds; check the " +
+         "declaration in MODULE.bazel, and that the ocx in use is " + MIN_OCX_VERSION +
+         " or newer (ocx.download(version = '…'))"),
+    # A package layer refused at extraction (a path escaping its root, a symlink
+    # ladder, a hard link out) is 65: the artifact is hostile or corrupt, so it
+    # never clears on retry.
+    65: ("data error — an input ocx refused: a lockfile out of date with ocx.toml ('ocx lock', then " +
+         "commit); a yanked release (ocx.policy(allow_yanked = True) accepts one); content that " +
+         "does not hash to its digest (retry, or check the registry); a package layer or link " +
+         "ocx refused to vendor (it escapes its package — a hostile or corrupt artifact, report " +
+         "it to the publisher); a signature or certificate chain that does not verify (report " +
+         "it to the publisher)" + CA_FILE_TAIL),
+    # A TLS certificate refusal, a registry or index error a rerun does not
+    # change, and a transparency log that cannot be reached are 69. A host that
+    # does not resolve and a dropped connection are 75.
+    69: ("unavailable — a service answered in a way a rerun does not change: a registry or index " +
+         "error that is not transient, a TLS certificate ocx refused (behind an intercepting " +
+         "proxy, export OCX_EXTRA_CA_CERTS or set extra_ca_certs in config.toml), or the " +
+         "transparency log cannot be reached or will not serve its key (check network access " +
+         "to it, " + UNVERIFIED_ROUTE + "); check network, OCX_MIRRORS, and the index"),
     74: ("io error — a local read or write failed (disk full, or a denied filesystem " +
-         "operation); check disk space and permissions on OCX_HOME, and that an " +
-         "OCX_EXTRA_CA_CERTS / extra_ca_certs file is readable"),
-    75: ("transient registry failure — a timeout, capacity exceeded, or an incomplete " +
-         "transfer; retry, or route through OCX_MIRRORS"),
-    77: ("permission denied — the registry rejected the request for this repository (403), or " +
-         "OCX_HOME is not writable by the current user; check registry access and OCX_HOME's " +
-         "permissions"),
-    # The package tier has no lockfile, so the 78 text names the managed config
-    # and CONFIG_TAIL.
-    78: ("configuration error — a required managed config has never been synced; run " +
-         "'ocx config update' (no_config = True / OCX_NO_CONFIG=1 opts out of the tier); " +
-         "or the requested platform has no build of this package — drop it from the " +
-         "platforms list" + CONFIG_TAIL),
-    79: ("not found — the reference does not exist in the registry (check the name), or the " +
-         "tag exists but has no build for the requested platform — drop it from the " +
-         "platforms list"),
-    80: "authentication required — the registry needs credentials for this reference; run 'ocx login <registry>'",
-    81: ("blocked by policy — offline or frozen mode, a frozen index snapshot, or an ocx.toml " +
-         "policy refused the resolution"),
-    # 82 (dirty rc) has no entry: it is raised only by `ocx config setup` and
-    # `ocx self setup` refusing to overwrite a hand-edited managed shell block,
-    # and no repository rule ever runs either command — a hint here would be
-    # dead code. 86 (a forge lacking a capability a write transport
-    # needs) likewise: only announce/claim/cascade raise it, all publishing.
-    #
-    # 83/85: raised when the operator's [[trust.policy]] gates a materializing fetch.
-    # 84 is mapped for the contract: the verify path folds a registry without the
-    # Referrers API into 79 on a read, so 84 is not expected here; kept so an ocx
-    # that classifies it on a read fails with a route rather than a bare exit code.
-    #
-    # None of the three is retried — a transparency log that is down stays down
-    # for longer than three registry round-trips, and 85 is
-    # deterministic; revisit after the first flaky-CI report.
-    83: ("the transparency log is unreachable — a signature could not be verified against " +
-         "Rekor; retry once it is back, check network access to the log, or accept " +
-         "unverified content with ocx.policy(allow_unverified = True) in MODULE.bazel"),
-    84: ("the registry does not support the OCI Referrers API, so ocx cannot discover the " +
-         "signatures the operator's [[trust.policy]] requires — publish through a registry " +
-         "that implements it, route around it with OCX_MIRRORS, or opt out with " +
-         "ocx.policy(allow_unverified = True) in MODULE.bazel"),
-    85: ("unsupported signing key backend — the key reference in the operator's [trust] " +
-         "configuration names a backend this ocx recognizes but does not implement " +
-         "(awskms:// and the like); it never clears on retry — point that configuration at " +
-         "a backend this ocx implements, or upgrade rules_ocx (it pins the ocx version) to " +
-         "one pinning an ocx that implements it"),
+         "operation); check disk space and permissions on Bazel's output base, and that every " +
+         "file the configuration names is readable: an OCX_EXTRA_CA_CERTS / extra_ca_certs " +
+         "bundle, a trusted root, a signing key, a file:// secret reference"),
+    75: ("transient failure — a timeout, a host that did not resolve, a dropped connection, a " +
+         "throttled or overloaded registry (408, 429, 502, 503, 504), an incomplete download, " +
+         "or a transparency log or trust root fetch that did not answer; rules_ocx retried " +
+         "twice — retry, or route through OCX_MIRRORS"),
+    # A registry 403 and a proxy 407 are 80, never 77.
+    77: ("permission denied — the operating system refused access to a file or directory (check " +
+         "permissions on Bazel's output base), or the signature check refused the signer: its " +
+         "certificate identity or issuer, the index publisher, or an unsigned document where a " +
+         "signature is required; fix the signer the trust policy expects, " + UNVERIFIED_ROUTE),
+    78: ("configuration error — ocx refused a setting or document: ocx.lock missing ('ocx lock'), " +
+         "of a version this ocx does not understand, or an ocx.toml that is not valid; a " +
+         "platform with no build in ocx.lock ('ocx update', or drop it from the platforms " +
+         "list); a required managed config never synced ('ocx config update'; no_config = " +
+         "True / OCX_NO_CONFIG=1 opts out of the tier); a Sigstore trust root or trust policy " +
+         "ocx cannot load (OCX_SIGSTORE_TRUSTED_ROOT, or config.toml); an OCX_*, RUST_LOG or " +
+         "OCX_LOG_* variable with an invalid or retired value (ocx names it: fix or unset it " +
+         "in the environment Bazel runs in); a registry user variable without its token " +
+         "(OCX_AUTH_<registry>_USER needs OCX_AUTH_<registry>_TOKEN, or set " +
+         "OCX_AUTH_<registry>_TYPE=anonymous)" + CONFIG_TAIL),
+    79: ("not found — the reference does not exist (check the name and tag, and that the " +
+         "registry's index lists it), or the tag exists but has no build for the requested " +
+         "platform — drop it from the platforms list; or a file named explicitly (the " +
+         "project's ocx.toml, config, a blob dir) does not exist; or the package has no " +
+         "signature a trust policy requires — " + UNVERIFIED_ROUTE),
+    80: ("authentication failed — the registry rejected the credentials for this reference (401 " +
+         "or 403), a proxy refused the tunnel (407), or a credential helper failed; run " +
+         "'ocx login <registry>', or fix the OCX_AUTH_<registry>_* variables, the proxy " +
+         "credentials or the credential helper"),
+    81: ("blocked by policy — a local policy refused the operation: offline or frozen mode " +
+         "(OCX_OFFLINE, OCX_FROZEN, or an `index` declaration, which vendors frozen), an index " +
+         "catalog past its validity window, a registry that requires index-declared " +
+         "publishers where the package declares none, or ocx.policy(allow_unverified = " +
+         "True) where the system config requires signatures for the registry (only an " +
+         "operator can lift that)"),
+    82: ("unsupported — this ocx or the registry cannot do what the configuration asks, and " +
+         "retrying does not help: a signing key backend ocx does not implement, a registry " +
+         "with neither the OCI Referrers API nor a referrers fallback tag, or an index " +
+         "publisher entry, config document or patch rule that needs a newer ocx; " +
+         "point the trust configuration at a backend or registry that supports it, or " +
+         "upgrade ocx (ocx.download(version = '…') or rules_ocx)"),
 }
 
 # Extra attempts granted to a sysexit 75 even when the caller asked for none.
 _TRANSIENT_RETRIES = 2
 
 # The one sysexit another attempt can change: 75, ocx's own "transient, retry
-# me". Everything else is settled on the first answer — a typo'd reference (79),
-# expired credentials (80) or a policy block (81) would otherwise burn three
-# registry round-trips and the backoff between them, multiplied by the platform
-# count on a hub.
+# me" (an error document's `retryable` is true only for kind temp_fail).
+# Everything else is settled on the first answer — a typo'd reference (79),
+# expired credentials (80) or a policy block (81) would burn three registry
+# round-trips plus backoff, multiplied by the platform count on a hub.
 _RETRYABLE = [75]
 
 # Env vars consulted to locate the platform user-config directory.

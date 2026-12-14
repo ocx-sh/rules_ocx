@@ -3,7 +3,8 @@
 
 """Unit tests for local_binary_request in ocx/private/download.bzl."""
 
-load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
+load("@bazel_skylib//lib:partial.bzl", "partial")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//ocx/private:download.bzl", "fetch_ocx_binary", "local_binary_request")
 
 _HASH = "a" * 64
@@ -104,11 +105,11 @@ def _control_and_non_ascii_path_test_impl(ctx):
 
 control_and_non_ascii_path_test = unittest.make(_control_and_non_ascii_path_test_impl)
 
-def _local_binary_ctx(deleted, with_delete):
+def _local_binary_ctx(deleted, with_delete, version = struct(return_code = 0, stdout = "0.7.0\n", stderr = "")):
     env = {"OCX_INSTALL_BINARY": "/home/u/ocx", "OCX_INSTALL_BINARY_SHA256": _HASH}
     fields = {
         "download": lambda *_args, **_kwargs: None,
-        "execute": lambda *_args, **_kwargs: struct(return_code = 0, stdout = "0.7.0\n"),
+        "execute": lambda *_args, **_kwargs: version,
         "getenv": lambda name: env.get(name),
         "os": struct(name = "linux", arch = "amd64"),
         "path": lambda p: "/work/" + p,
@@ -128,12 +129,31 @@ def _local_binary_scratch_home_test_impl(ctx):
 
 local_binary_scratch_home_test = unittest.make(_local_binary_scratch_home_test_impl)
 
+# What `ocx version` printed on stderr when it refused its environment.
+_REFUSED = "error: environment variable 'OCX_JOBS' has an invalid value; accepted: a non-negative integer"
+
+def _failing_version_impl(_ctx):
+    version = struct(return_code = 78, stdout = "", stderr = _REFUSED + "\n")
+    fetch_ocx_binary(_local_binary_ctx([], True, version), "0.7.0")
+    return []
+
+_failing_version = rule(implementation = _failing_version_impl)
+
+def _failing_version_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "failed to run `ocx version` (exit 78): " + _REFUSED)
+    return analysistest.end(env)
+
+failing_version_test = analysistest.make(_failing_version_test_impl, expect_failure = True)
+
 def download_test_suite(name):
     """Instantiates the local_binary_request suite.
 
     Args:
         name: name of the test suite target.
     """
+    subject = name + "_failing_version"
+    _failing_version(name = subject, tags = ["manual"])
     unittest.suite(
         name,
         both_empty_test,
@@ -147,4 +167,5 @@ def download_test_suite(name):
         unc_path_test,
         control_and_non_ascii_path_test,
         local_binary_scratch_home_test,
+        partial.make(failing_version_test, target_under_test = ":" + subject),
     )

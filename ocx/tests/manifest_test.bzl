@@ -141,22 +141,31 @@ def _min_version_error_test_impl(ctx):
 # A locally supplied binary is checked on what `ocx version` printed.
 def _local_binary_version_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, "", local_binary_version_error(0, MIN_OCX_VERSION + "-pr784+20261126073008\n"))
-    asserts.equals(env, "", local_binary_version_error(0, MIN_OCX_VERSION + "\n"))
-    asserts.equals(env, "", local_binary_version_error(0, "ocx 9.9.9-fake-one\n"))
-    asserts.equals(env, "", local_binary_version_error(0, "ocx " + MIN_OCX_VERSION + "\n"))
+    asserts.equals(env, "", local_binary_version_error(0, MIN_OCX_VERSION + "-pr784+20261126073008\n", ""))
+    asserts.equals(env, "", local_binary_version_error(0, MIN_OCX_VERSION + "\n", ""))
+    asserts.equals(env, "", local_binary_version_error(0, "ocx 9.9.9-fake-one\n", ""))
+    asserts.equals(env, "", local_binary_version_error(0, "ocx " + MIN_OCX_VERSION + "\n", ""))
 
-    # Below the floor and unreadable are different messages, both naming the variable.
-    below = local_binary_version_error(0, "0.0.1\n")
+    # Below the floor, unreadable and failed are different messages, all naming the variable.
+    below = local_binary_version_error(0, "0.0.1\n", "")
     asserts.true(env, "OCX_INSTALL_BINARY is ocx 0.0.1" in below, below)
-    for code, out in [(2, ""), (0, ""), (0, "ocx\n"), (0, "v0.7.0\n"), (0, "garbage text")]:
-        got = local_binary_version_error(code, out)
+    for out in ["", "ocx\n", "v0.7.0\n", "garbage text"]:
+        got = local_binary_version_error(0, out, "")
         asserts.true(env, "OCX_INSTALL_BINARY did not report a version" in got, got)
-    asserts.true(env, "exited 2" in local_binary_version_error(2, ""))
+
+    # A non-zero exit shows its code and stderr, never the unreadable message: ocx
+    # exits 78 and names the variable when an ambient OCX_* value is invalid.
+    refused = "error: environment variable 'OCX_JOBS' has an invalid value; accepted: a non-negative integer\n"
+    for out in ["", "0.0.1\n", MIN_OCX_VERSION + "\n"]:
+        got = local_binary_version_error(78, out, refused)
+        asserts.true(env, "OCX_INSTALL_BINARY failed to run `ocx version` (exit 78)" in got, got)
+        asserts.true(env, refused.strip() in got, got)
+        asserts.false(env, "did not report a version" in got, got)
+    asserts.true(env, "no output on stderr" in local_binary_version_error(2, "", " \n"))
 
     # A lone integer or a date is not a version.
     for out in ["ocx built 2026-11-26 0.5.0\n", "ocx 1\n", "2026-11-26\n"]:
-        got = local_binary_version_error(0, out)
+        got = local_binary_version_error(0, out, "")
         asserts.true(env, "did not report a version" in got or "OCX_INSTALL_BINARY is ocx" in got, got)
     asserts.false(env, _MALFORMED_FRAGMENT in below)
     return unittest.end(env)

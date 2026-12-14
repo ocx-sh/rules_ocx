@@ -86,3 +86,12 @@ if out="$(bz "$junk_sha" build //:version 2>&1)"; then
 fi
 grep -q "OCX_INSTALL_BINARY did not report a version" <<<"$out" || fail "failure is not the unreadable-version message: $out"
 echo "GREEN: unreadable version output fails the fetch and names OCX_INSTALL_BINARY"
+
+# 8. a binary whose `ocx version` fails: the fetch shows its exit code and stderr.
+printf '#!/bin/sh\necho "error: environment variable '"'"'OCX_JOBS'"'"' has an invalid value" >&2\nexit 78\n' > "$fake"
+failed_sha="$(sha256sum "$fake" | cut -d' ' -f1)"
+if out="$(bz "$failed_sha" build //:version 2>&1)"; then
+  fail "build succeeded with a binary whose \`ocx version\` fails"
+fi
+grep -q "failed to run \`ocx version\` (exit 78): error: environment variable 'OCX_JOBS' has an invalid value" <<<"$out" || fail "failure does not show the exit code and stderr: $out"
+echo "GREEN: a failing \`ocx version\` fails the fetch with its exit code and stderr"

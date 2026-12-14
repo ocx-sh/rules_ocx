@@ -330,6 +330,10 @@ _GUARD_CASES = {
     "retry_80": "exit 80",
     "retry_81": "exit 81",
     "retry_65": "exit 65",
+    "retry_64": "exit 64",
+    "retry_77": "exit 77",
+    "retry_78": "exit 78",
+    "retry_82": "exit 82",
     # C-003: a relative ambient translucent `path` row is forwarded to ocx but
     # unwatchable, so it is refused rather than silently left unwatched. The
     # `file://` carve-out is scoped to the one row ocx parses as a file
@@ -341,13 +345,13 @@ _GUARD_CASES = {
     "file_url_wrong_row": "must be an absolute path",
     "file_url_relative": "must be an absolute path",
     "url_wrong_scheme": "must be an absolute path",
-    # The three sysexits the verifying fetch path raises. Each case scripts a
+    # The sysexits a verifying fetch or a config load raises. Each case scripts a
     # trailing 0 that is reached only on a retry, so the same target proves the
-    # hint text *and* that _RETRYABLE did not grow: auto-retrying 83 would cost
-    # three round-trips on a settled transparency-log outage.
-    "sysexit_83": "transparency log is unreachable",
-    "sysexit_84": "does not support the OCI Referrers API",
-    "sysexit_85": "signing key backend",
+    # hint text *and* that _RETRYABLE did not grow: auto-retrying 82 would cost
+    # three round-trips on an unsupported key backend that never clears.
+    "sysexit_77": "certificate identity",
+    "sysexit_78": "invalid or retired value",
+    "sysexit_82": "needs a newer ocx",
 }
 
 def _guard_impl(ctx):
@@ -499,21 +503,47 @@ def _truthy_test_impl(ctx):
     return unittest.end(env)
 
 # W17: every sysexit AGENTS.md documents as reachable from a repository rule.
-# 83/84/85 are what signature verification raises on the fetch path.
-_DOCUMENTED_SYSEXITS = [64, 65, 69, 74, 75, 77, 78, 79, 80, 81, 83, 84, 85]
+# 83 to 87 are numbers ocx never assigns, 88 is raised only by --check.
+_DOCUMENTED_SYSEXITS = [64, 65, 69, 74, 75, 77, 78, 79, 80, 81, 82]
 
 # (code, fragment): the cause each hint must name.
 _HINT_CAUSES = [
-    (65, "refused to extract"),
+    (64, "does not parse"),
+    (64, "ocx.toml does not declare"),
+    (65, "'ocx lock'"),
+    (65, "yanked"),
+    (65, "refused to vendor"),
     (65, "OCX_EXTRA_CA_CERTS"),
-    (69, "did not resolve"),
+    (69, "TLS certificate"),
     (69, "OCX_EXTRA_CA_CERTS"),
+    (69, "transparency log"),
     (74, "OCX_EXTRA_CA_CERTS"),
+    (75, "did not resolve"),
+    (75, "dropped connection"),
+    (77, "certificate identity"),
+    (77, "index publisher"),
     (78, "trusted_hosts"),
-    (78, "platform has no build"),
+    (78, "platform with no build"),
+    (78, "invalid or retired value"),
+    (78, "OCX_AUTH_<registry>_TOKEN"),
+    (78, "'ocx config update'"),
     (79, "no build for the requested platform"),
     (79, "drop it from the platforms list"),
+    (80, "(401 or 403)"),
+    (80, "(407)"),
+    (80, "'ocx login <registry>'"),
+    (81, "OCX_OFFLINE"),
+    (81, "OCX_FROZEN"),
+    (81, "system config requires signatures"),
+    (82, "key backend"),
+    (82, "Referrers API"),
+    (82, "needs a newer ocx"),
 ]
+
+# The route a failed verification offers, and the codes where one lands: the
+# transparency log (69), the signer (77) and a missing signature (79).
+_UNVERIFIED_ROUTE = "or accept unverified content with ocx.policy(allow_unverified = True)"
+_UNVERIFIED_CODES = [69, 77, 79]
 
 def _sysexit_hints_test_impl(ctx):
     """W17: the hint table covers the documented sysexits, and nothing else."""
@@ -525,15 +555,25 @@ def _sysexit_hints_test_impl(ctx):
     for code in _DOCUMENTED_SYSEXITS:
         asserts.true(env, SYSEXIT_HINTS[code], "sysexit {} has an empty hint".format(code))
 
-    # 82 (dirty rc) is deliberately absent: only `ocx config setup` / `ocx self
-    # setup` raise it, and invariant 5 forbids a repo rule from running either.
-    asserts.false(env, 82 in SYSEXIT_HINTS, "sysexit 82 is unreachable from a repository rule")
-    asserts.false(env, 86 in SYSEXIT_HINTS, "sysexit 86 is unreachable from a repository rule")
+    # 83 to 87 are never assigned by ocx and 88 is raised only by --check,
+    # which no repository rule runs: a hint would be dead code.
+    for code in [83, 84, 85, 86, 87, 88]:
+        asserts.false(env, code in SYSEXIT_HINTS, "sysexit {} is unreachable from a repository rule".format(code))
 
-    # Causes land on 65, 69 and 78 (and a CA file on 74);
-    # each hint must name what now lands there, or it misdirects the fix.
+    # Each hint must name what lands on its code, or it misdirects the fix.
     for code, fragment in _HINT_CAUSES:
         asserts.true(env, fragment in SYSEXIT_HINTS[code], "sysexit {} hint omits '{}'".format(code, fragment))
+
+    # The unverified route sits on the codes where a verification failure
+    # lands, with the system-config caveat, and nowhere else.
+    for code in _DOCUMENTED_SYSEXITS:
+        offered = _UNVERIFIED_ROUTE in SYSEXIT_HINTS[code]
+        asserts.equals(env, code in _UNVERIFIED_CODES, offered, "sysexit {}: the unverified route".format(code))
+        if offered:
+            asserts.true(env, "refuses it with exit 81" in SYSEXIT_HINTS[code], "sysexit {}: the system-config caveat".format(code))
+
+    # A registry 403 is an authentication failure (80), never a permission one (77).
+    asserts.false(env, "403" in SYSEXIT_HINTS[77], "a registry 403 is exit 80")
     return unittest.end(env)
 
 run_ocx_retry_test = unittest.make(_run_ocx_retry_test_impl)

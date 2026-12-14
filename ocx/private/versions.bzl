@@ -34,8 +34,14 @@ NO_SUPPORTED_RELEASE_NOTE = (
 )
 
 LOCAL_BINARY_UNREADABLE_MSG = (
-    "rules_ocx: OCX_INSTALL_BINARY did not report a version (`ocx version` exited {code}, " +
-    "printed {out}); rules_ocx needs ocx {min} or newer."
+    "rules_ocx: OCX_INSTALL_BINARY did not report a version (`ocx version` printed {out}); " +
+    "rules_ocx needs ocx {min} or newer."
+)
+
+# `ocx version` exits non-zero when ocx refuses its own environment (exit 78
+# names the variable) or cannot run; its stderr says which.
+LOCAL_BINARY_FAILED_MSG = (
+    "rules_ocx: OCX_INSTALL_BINARY failed to run `ocx version` (exit {code}): {err}"
 )
 
 LOCAL_BINARY_BELOW_FLOOR_MSG = (
@@ -83,15 +89,17 @@ def min_version_error(version, floor = MIN_OCX_VERSION):
         return ""
     return MIN_OCX_VERSION_MSG.format(version = version, min = floor)
 
-def local_binary_version_error(return_code, stdout):
+def local_binary_version_error(return_code, stdout, stderr):
     """Checks what a locally supplied binary printed for `ocx version`.
 
     The version is the first word that starts with dotted numerals: the bare
-    `0.7.0-pr784+2026` of ocx itself, or `9.9.9-fake` after a leading name.
+    `0.7.0-pr784+2026` of ocx itself, or `9.9.9-fake` after a leading name. A
+    non-zero exit is reported with its exit code and standard error.
 
     Args:
         return_code: exit code of `ocx version`.
         stdout: its standard output.
+        stderr: its standard error.
 
     Returns:
         "" when the binary satisfies the floor, else the message to fail with.
@@ -101,8 +109,10 @@ def local_binary_version_error(return_code, stdout):
         if word and _core(word):
             version = word
             break
-    if return_code != 0 or not version:
-        return LOCAL_BINARY_UNREADABLE_MSG.format(code = return_code, out = repr(stdout.strip()[:80]), min = MIN_OCX_VERSION)
+    if return_code != 0:
+        return LOCAL_BINARY_FAILED_MSG.format(code = return_code, err = stderr.strip()[:500] or "no output on stderr")
+    if not version:
+        return LOCAL_BINARY_UNREADABLE_MSG.format(out = repr(stdout.strip()[:80]), min = MIN_OCX_VERSION)
     if versions.is_at_least(MIN_OCX_VERSION, _core(version)):
         return ""
     return LOCAL_BINARY_BELOW_FLOOR_MSG.format(version = version, min = MIN_OCX_VERSION)
