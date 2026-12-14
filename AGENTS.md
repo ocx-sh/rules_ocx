@@ -28,7 +28,7 @@ package manager (https://ocx.sh, source at `../ocx`).
   kinds per platform) is a *fact* stored in
   `MODULE.bazel.lock`, keyed by the tag and checked against the tag's inputs
   (`ocx/private/facts.bzl`). A hit runs no ocx and makes no request; a miss runs
-  `ocx vendor --manifest-only` once per platform. Fact `v` 3 tracks an index
+  `ocx vendor --manifest-only` once per platform. A fact of kind `index` tracks its
   snapshot by walking the `--index` directory and recording each file's length
   and Starlark's 32-bit `hash()`, so a changed file is a miss up to a hash
   collision (`.agents/adr/adr_0003_package_locking.md`, § Fact key and value).

@@ -30,7 +30,6 @@ from conftest import (
     ocx,
     ocx_work,
     pkg_decl,
-    plant_fact,
     platform_slug,
     resolve_calls,
     run_hub,
@@ -198,22 +197,6 @@ def test_offline_fresh_tag_names_the_fix(lockrig) -> None:
     out = res.stdout + res.stderr
     assert res.returncode != 0 and "bcr.bazel.build" not in out, out[-2000:]
     assert f"hint: MODULE.bazel.lock holds no digests for '{H}'; resolve the tag once online" in out, out[-2000:]
-
-
-def test_old_fact_misses_once(lockrig) -> None:
-    lockrig.push("1.0", "tool v1")
-    ws = _tag_ws(lockrig)
-    assert_ok(hub_query(ws.client("a"), H), "client a")
-    plant_fact(ws, KEY, lambda fact: {**fact, "v": 1})
-    n = len(ws.ocx_calls())
-    res = hub_query(ws.client("b"), H)
-    assert_ok(res, "client b, v1 fact")
-    assert f"rules_ocx: {H}: resolved again (the stored fact was from an older rules_ocx)" in res.out, res.out[-2000:]
-    assert resolve_calls(ws, n), "a v1 fact is a miss"
-    assert lock_facts(ws)[KEY]["v"] == 3
-    n = len(ws.ocx_calls())
-    assert_ok(hub_query(ws.client("c"), H), "client c")
-    assert resolve_calls(ws, n) == [], "the rewritten fact hits"
 
 
 @pytest.mark.parametrize(("fault", "text"), [

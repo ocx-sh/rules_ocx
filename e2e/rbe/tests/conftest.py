@@ -452,7 +452,7 @@ def _fact_tables(lock_json: dict, key: str) -> list[dict]:
 
 
 def plant_fact(ws: Workspace, key: str, change) -> None:
-    """Replaces the stored fact `key` by `json.dumps(change(decoded))`: a planted older or damaged value."""
+    """Replaces the stored fact `key` by `json.dumps(change(decoded))`: a planted damaged value."""
     path = ws.path / "MODULE.bazel.lock"
     lock_json = json.loads(path.read_text(encoding="utf-8"))
     hits = _fact_tables(lock_json, key)

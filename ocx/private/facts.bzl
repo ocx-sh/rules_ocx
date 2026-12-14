@@ -7,8 +7,8 @@ One fact per declaration, of every kind (`project`, `pinned`, `index`, `tag`).
 A fact is a hit only when every field that decided it still equals the
 declaration's, byte for byte, and, for a declaration of kind `tag`, only when
 `RULES_OCX_UPDATE` does not name it; the key's `hash()` only spreads keys and is
-never identity. Values carry `"v": 3` and are plain JSON, so a newer rules_ocx
-can read or discard what an older one wrote: a value of another version, or one
+never identity. Values carry `"v": 1` and are plain JSON, so a rules_ocx that
+does not know a value discards it: a value of another version or shape, or one
 whose pins are not bare platform manifest digests, is a miss. The recorded pins
 are what makes a `tag` or `index` declaration reproducible.
 """
@@ -18,7 +18,7 @@ load(":repo_utils.bzl", "OCX_ENV_CLASSES", "policy_exports")
 
 visibility(["//ocx", "//ocx/tests"])
 
-_VERSION = 3
+_VERSION = 1
 _KINDS = ["project", "pinned", "index", "tag"]
 _SHA256_PREFIX = "sha256:"
 _MAX_DIRS = 100000
@@ -83,6 +83,9 @@ def _plain_path(path):
 def _is_digest(pin):
     return type(pin) == "string" and pin.startswith(_SHA256_PREFIX) and is_sha256(pin[len(_SHA256_PREFIX):])
 
+def _is_tool_rows(rows):
+    return type(rows) == "list" and all([type(row) == "list" and len(row) == 2 and type(row[0]) == "string" and type(row[1]) == "string" for row in rows])
+
 def _is_snapshot_file(row):
     return type(row) == "list" and len(row) == 3 and _plain_path(row[0]) and type(row[1]) == "int" and type(row[2]) == "int"
 
@@ -112,7 +115,7 @@ def declaration_kind(tag):
     return struct(kind = "index" if tag.index else "tag", error = "")
 
 def fact_value(tag, kind, tools, pins = {}, snapshot_files = None):
-    """The JSON text stored for a declaration, `"v": 3`.
+    """The JSON text stored for a declaration, `"v": 1`.
 
     Args:
         tag: as in fact_key(); `tag.kind` is the declaration kind.
@@ -138,7 +141,7 @@ def fact_value(tag, kind, tools, pins = {}, snapshot_files = None):
     return json.encode(value)
 
 def fact_decode(stored):
-    """Decodes a stored v3 fact.
+    """Decodes a stored fact.
 
     A value that is not valid JSON, or not a JSON object, is a miss.
 
@@ -146,8 +149,9 @@ def fact_decode(stored):
         stored: the string from the lockfile.
 
     Returns:
-        the decoded dict, or None on a miss: `v` is not 3, a field is missing
-        or mistyped, a pin is not a `sha256:<64 lowercase hex>` digest (or is
+        the decoded dict, or None on a miss: `v` is not 1, a field is missing
+        or mistyped, a platform's tool rows are not `[name, kind]` string
+        pairs, a pin is not a `sha256:<64 lowercase hex>` digest (or is
         missing for a platform of a kind other than `project`), or a snapshot
         path breaks the path rules.
     """
@@ -161,6 +165,8 @@ def fact_decode(stored):
     for field, kind in [("tools", "dict"), ("platforms", "list"), ("pins", "dict")]:
         if type(value.get(field)) != kind:
             return None
+    if not all([_is_tool_rows(rows) for rows in value["tools"].values()]):
+        return None
     pins = value["pins"]
     if not all([_is_digest(pin) for pin in pins.values()]):
         return None
@@ -348,16 +354,10 @@ def result_lines(name, kind, stored, value, update_names):
 
     Returns:
         list of lines: one per platform whose pin moved (kinds `tag`, `pinned`,
-        `index`), `tools recomputed` (kind `project`), `resolved again` (a
-        replaced v1 fact), or `unchanged` for a name the switch selects; none
-        for a first resolve.
+        `index`), `tools recomputed` (kind `project`), or `unchanged` for a name
+        the switch selects; none for a first resolve.
     """
 
-    old = json.decode(stored, default = None) if type(stored) == "string" else None
-    if type(old) != "dict":
-        return []
-    if old.get("v") in [1, 2]:
-        return ["rules_ocx: {}: resolved again (the stored fact was from an older rules_ocx)".format(name)]
     old = fact_decode(stored)
     new = fact_decode(value)
     if old == None or new == None:

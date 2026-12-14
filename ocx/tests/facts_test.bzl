@@ -15,7 +15,7 @@ def _tag(**kwargs):
 _TOOLS = {"linux/amd64": [["cmake", "binary"]]}
 
 def _value(tag, **kwargs):
-    # A v3 value of the tag's own kind; a project value holds no pins.
+    # A value of the tag's own kind; a project value holds no pins.
     args = dict(kind = tag.kind, tools = _TOOLS, pins = {} if tag.kind == "project" else {p: "sha256:" + "1" * 64 for p in tag.platforms})
     args.update(kwargs)
     return fact_value(tag, **args)
@@ -96,16 +96,16 @@ def _manifest_env_test_impl(ctx):
 def _decode_test_impl(ctx):
     env = unittest.begin(ctx)
     decoded = fact_decode(_value(_tag()))
-    asserts.false(env, "available_platforms" in decoded, "v3 records no available platforms")
+    asserts.false(env, "available_platforms" in decoded, "a fact records no available platforms")
     asserts.equals(env, _TOOLS, decoded["tools"])
     asserts.equals(env, None, fact_decode("not json"))
     asserts.equals(env, None, fact_decode("[1]"), "not an object")
     asserts.equals(env, None, fact_decode("{\"v\":"), "a truncated object")
     asserts.false(env, fact_hit(_tag(), "{\"v\":"), "a truncated fact is a miss")
     asserts.equals(env, None, fact_decode(None), "not a string")
-    asserts.equals(env, None, fact_decode("{\"v\": 4}"), "an unknown version")
-    asserts.equals(env, None, fact_decode("{\"v\": 3}"), "a missing field")
-    asserts.false(env, fact_hit(_tag(), "{\"v\": 4}"), "an unknown version is a miss")
+    asserts.equals(env, None, fact_decode("{\"v\": 2}"), "an unknown version")
+    asserts.equals(env, None, fact_decode("{\"v\": 1}"), "a missing field")
+    asserts.false(env, fact_hit(_tag(), "{\"v\": 2}"), "an unknown version is a miss")
     asserts.false(env, fact_hit(_tag(), "garbage"), "an unreadable value is a miss")
     return unittest.end(env)
 
@@ -126,7 +126,7 @@ manifest_env_test = unittest.make(_manifest_env_test_impl)
 decode_test = unittest.make(_decode_test_impl)
 update_names_test = unittest.make(_update_names_test_impl)
 
-# ---- Declaration kinds and v3 facts. ----
+# ---- Declaration kinds and facts. ----
 
 _D1 = "sha256:" + "1" * 64
 _D2 = "sha256:" + "2" * 64
@@ -172,28 +172,26 @@ def _key_v2_test_impl(ctx):
     asserts.equals(env, "project|dev_tools", fact_key(_tag2(kind = "project", name = "dev_tools", lock = "abc")), "the key does not hold the lock")
     return unittest.end(env)
 
-def _v1_misses_test_impl(ctx):
+def _foreign_value_misses_test_impl(ctx):
     env = unittest.begin(ctx)
     tag = _tag2()
-    v1 = json.encode({
-        "bindings": [],
-        "groups": [],
-        "identifier": tag.identifier,
-        "kind": tag.kind,
-        "lock": "",
-        "name": tag.name,
-        "platforms": _PLATS,
-        "schema_version": 1,
-        "tools": _tools2(),
-        "v": 1,
-    })
-    asserts.false(env, fact_hit(tag, v1), "a v1 value is a miss")
-    asserts.equals(env, None, fact_decode(v1), "and does not decode")
-    v2 = json.encode(dict(json.decode(_value2()), v = 2, available_platforms = _PLATS))
-    asserts.false(env, fact_hit(tag, v2), "a v2 value of the same inputs is a miss")
-    asserts.equals(env, None, fact_decode(v2), "and does not decode")
-    asserts.true(env, fact_hit(tag, _value2()), "a v3 value of the same inputs is a hit")
+    value = json.decode(_value2())
+    asserts.true(env, fact_hit(tag, _value2()), "a value of the same inputs is a hit")
+    other = json.encode(dict(value, v = 2))
+    asserts.false(env, fact_hit(tag, other), "another version of the same inputs is a miss")
+    asserts.equals(env, None, fact_decode(other), "and does not decode")
+    for label, tools in [
+        ("a non-list platform entry", {p: 5 for p in _PLATS}),
+        ("a row that is not a pair", {p: [["jq"]] for p in _PLATS}),
+        ("a row of non-strings", {p: [[1, 2]] for p in _PLATS}),
+        ("a bare string row", {p: ["jq"] for p in _PLATS}),
+    ]:
+        foreign = json.encode(dict(value, tools = tools))
+        asserts.false(env, fact_hit(tag, foreign), "{}: a miss, not a crash".format(label))
+        asserts.equals(env, None, fact_decode(foreign), "{}: does not decode".format(label))
     return unittest.end(env)
+
+foreign_value_misses_test = unittest.make(_foreign_value_misses_test_impl)
 
 def _golden_kinds_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -209,7 +207,7 @@ def _golden_kinds_test_impl(ctx):
         "platforms": _PLATS,
         "schema_version": 1,
         "tools": _tools2(),
-        "v": 3,
+        "v": 1,
     }, tag_value, "kind tag")
     asserts.equals(env, _PLATS, sorted(tag_value["tools"].keys()), "one tools key per platform")
     asserts.equals(env, tag_value, fact_decode(_value2()), "tag round-trips")
@@ -333,7 +331,6 @@ def _same_index_test_impl(ctx):
 
 declaration_kind_test = unittest.make(_declaration_kind_test_impl)
 key_v2_test = unittest.make(_key_v2_test_impl)
-v1_misses_test = unittest.make(_v1_misses_test_impl)
 golden_kinds_test = unittest.make(_golden_kinds_test_impl)
 bad_pin_test = unittest.make(_bad_pin_test_impl)
 update_switch_test = unittest.make(_update_switch_test_impl)
@@ -401,9 +398,9 @@ def _result_lines_test_impl(ctx):
     asserts.equals(env, [], result_lines("jq", "tag", "{\"v\":", old, []), "a truncated stored fact is a first resolve")
     asserts.equals(env, [], result_lines("jq", "tag", None, old, ["jq"]))
 
-    # A replaced v1 fact.
-    v1 = json.encode({"v": 1, "kind": "tag", "name": "jq"})
-    asserts.equals(env, ["rules_ocx: jq: resolved again (the stored fact was from an older rules_ocx)"], result_lines("jq", "tag", v1, old, []))
+    # A stored fact of another version or shape prints nothing.
+    foreign = json.encode({"v": 2, "kind": "tag", "name": "jq"})
+    asserts.equals(env, [], result_lines("jq", "tag", foreign, old, []))
 
     # One line per platform whose pin moved; a platform with no old pin is skipped.
     for kind in ["tag", "pinned", "index"]:
@@ -447,4 +444,4 @@ def facts_test_suite(name):
     Args:
         name: name of the test suite target.
     """
-    unittest.suite(name, key_test, hit_test, miss_test, populated_test, stored_shape_test, manifest_env_test, decode_test, update_names_test, declaration_kind_test, key_v2_test, v1_misses_test, golden_kinds_test, bad_pin_test, update_switch_test, snapshot_inputs_test, snapshot_paths_test, same_index_test, resolve_args_test, root_digest_test, pinned_identifier_test, result_lines_test, w1_line_test)
+    unittest.suite(name, key_test, hit_test, miss_test, populated_test, stored_shape_test, manifest_env_test, decode_test, update_names_test, declaration_kind_test, key_v2_test, foreign_value_misses_test, golden_kinds_test, bad_pin_test, update_switch_test, snapshot_inputs_test, snapshot_paths_test, same_index_test, resolve_args_test, root_digest_test, pinned_identifier_test, result_lines_test, w1_line_test)
