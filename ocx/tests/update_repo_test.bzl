@@ -23,10 +23,10 @@ def _quote_test_impl(ctx):
 
 def _env_test_impl(ctx):
     env = unittest.begin(ctx)
-    pinned = {"OCX_PROJECT": "", "OCX_QUIET": "0", "OCX_NO_PROJECT": "1", "OCX_NO_CONFIG_REFRESH": "1"}
+    pinned = {"OCX_PROJECT": "", "OCX_QUIET": "0", "OCX_NO_PROJECT": "1", "OCX_NO_CONFIG_REFRESH": "1", "OCX_NO_CONSENT": "1"}
     plain = update_env(False, "", False, False)
     asserts.equals(env, dict(pinned, OCX_NO_VERIFY = "0", OCX_ALLOW_YANKED = "0"), plain, "defaults")
-    asserts.equals(env, ["OCX_PROJECT", "OCX_QUIET", "OCX_NO_PROJECT", "OCX_NO_CONFIG_REFRESH", "OCX_NO_VERIFY", "OCX_ALLOW_YANKED"], list(plain.keys()), "order")
+    asserts.equals(env, ["OCX_PROJECT", "OCX_QUIET", "OCX_NO_PROJECT", "OCX_NO_CONFIG_REFRESH", "OCX_NO_CONSENT", "OCX_NO_VERIFY", "OCX_ALLOW_YANKED"], list(plain.keys()), "order")
     hermetic = update_env(True, "", False, False)
     asserts.equals(env, "", hermetic["OCX_CONFIG"], "no_config blanks OCX_CONFIG")
     asserts.equals(env, "1", hermetic["OCX_NO_CONFIG"], "no_config sets OCX_NO_CONFIG")

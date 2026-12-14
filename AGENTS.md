@@ -55,7 +55,12 @@ package manager (https://ocx.sh, source at `../ocx`).
   or `--index <dir> index update <identifier>`, each single-quoted for Bazel's
   `args` tokenizer) and its environment (`RunEnvironmentInfo`) baked in;
   arguments after `--` follow the baked ones. It runs against the user's own
-  `OCX_HOME` (`update_env` sets none). It runs no Bazel: the extension
+  `OCX_HOME` (`update_env` sets none) and pins `OCX_NO_CONSENT=1`, so no
+  shell-activation consent stamp lands under `$OCX_HOME/state/projects/`. A
+  `project` update still renders the toolchain home `<project dir>/.ocx/toolchain`
+  (self-ignoring) beside `ocx.toml`, and an `index` update writes
+  `<snapshot>/<registry>/config.json`: ocx offers no switch that stops either
+  (`OCX_TOOLCHAIN_DIR` only relocates the render). It runs no Bazel: the extension
   watches the lock and the snapshot, so `MODULE.bazel.lock` follows on the next
   Bazel command. No all-declarations target. A set `RULES_OCX_UPDATE` prints a
   warning on every evaluation. Behaviour per `--lockfile_mode` →

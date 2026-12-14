@@ -51,9 +51,10 @@ def quote_arg(value):
 def update_env(no_config, config, allow_unverified, allow_yanked):
     """The environment of one update run (pure).
 
-    The pinned rows of OCX_ENV_CLASSES, then (`no_config`) the hermetic rows
-    blanked and `OCX_NO_CONFIG=1`, then the declared `OCX_CONFIG`, then the
-    policy pair, always written.
+    The pinned rows of OCX_ENV_CLASSES, then `OCX_NO_CONSENT=1` (`ocx update`
+    stamps shell-activation consent for the project unless told not to), then
+    (`no_config`) the hermetic rows blanked and `OCX_NO_CONFIG=1`, then the
+    declared `OCX_CONFIG`, then the policy pair, always written.
 
     Args:
         no_config: the declaration's `no_config`.
@@ -68,6 +69,7 @@ def update_env(no_config, config, allow_unverified, allow_yanked):
     for key, row in OCX_ENV_CLASSES.items():
         if row.cls == "pinned":
             env[key] = row.value
+    env["OCX_NO_CONSENT"] = "1"
     if no_config:
         for key, row in OCX_ENV_CLASSES.items():
             if row.hermetic:
