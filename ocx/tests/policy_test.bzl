@@ -21,11 +21,9 @@ load(
 # C-001: the four classes, and how many rows each carries. A count is what
 # catches a row that silently changed class — the per-row assertions below
 # only see the row they are on.
-_CLASS_SIZES = {"site": 10, "translucent": 3, "explicit": 2, "pinned": 4}
+_CLASS_SIZES = {"site": 10, "translucent": 2, "explicit": 2, "pinned": 4}
 
-# C-001: the rows `no_config` blanks. OCX_SIGSTORE_TRUSTED_ROOT is deliberately
-# absent — a trust root is not a config tier, and with `no_config` plus a
-# `config` label carrying [[trust.policy]] ocx still reads the env rung.
+# C-001: the rows `no_config` blanks.
 _HERMETIC = ["OCX_CONFIG"]
 
 def _env_classes_table_test_impl(ctx):
@@ -75,7 +73,7 @@ def _policy_exports_test_impl(ctx):
     asserts.equals(env, {"OCX_NO_VERIFY": "1", "OCX_ALLOW_YANKED": "1"}, policy_exports(True, True))
     return unittest.end(env)
 
-def _tag(module, is_root, allow_unverified = False, allow_yanked = False, sigstore_trusted_root = None):
+def _tag(module, is_root, allow_unverified = False, allow_yanked = False):
     """One `ocx.policy()` instance as _ocx_impl collects it.
 
     Args:
@@ -83,7 +81,6 @@ def _tag(module, is_root, allow_unverified = False, allow_yanked = False, sigsto
         is_root: whether that module is the root module.
         allow_unverified: the tag's `allow_unverified` attr.
         allow_yanked: the tag's `allow_yanked` attr.
-        sigstore_trusted_root: the tag's `sigstore_trusted_root` label attr.
 
     Returns:
         the struct resolve_policy() consumes.
@@ -93,7 +90,6 @@ def _tag(module, is_root, allow_unverified = False, allow_yanked = False, sigsto
         is_root = is_root,
         allow_unverified = allow_unverified,
         allow_yanked = allow_yanked,
-        sigstore_trusted_root = sigstore_trusted_root,
     )
 
 def _resolve_policy_test_impl(ctx):
@@ -106,20 +102,12 @@ def _resolve_policy_test_impl(ctx):
     asserts.equals(env, "", empty.error)
     asserts.equals(env, False, empty.allow_unverified)
     asserts.equals(env, False, empty.allow_yanked)
-    asserts.equals(env, None, empty.sigstore_trusted_root)
 
     # S-002: the root's answer is threaded verbatim into every repo rule.
-    one = resolve_policy([_tag(
-        "root",
-        True,
-        allow_unverified = True,
-        allow_yanked = True,
-        sigstore_trusted_root = "//trust:trusted-root.json",
-    )])
+    one = resolve_policy([_tag("root", True, allow_unverified = True, allow_yanked = True)])
     asserts.equals(env, "", one.error)
     asserts.equals(env, True, one.allow_unverified)
     asserts.equals(env, True, one.allow_yanked)
-    asserts.equals(env, "//trust:trusted-root.json", one.sigstore_trusted_root)
 
     # S-003: a dependency loosening the graph's trust posture stops the build
     # rather than being silently dropped — and the message names it, because
@@ -156,29 +144,19 @@ def _policy_kwargs_test_impl(ctx):
     """
     env = unittest.begin(ctx)
 
-    # Pinned against a hand-written triple, so a fourth POLICY_ATTRS attr that
+    # Pinned against a hand-written pair, so a third POLICY_ATTRS attr that
     # never reaches this dict cannot pass unnoticed.
     asserts.equals(
         env,
-        {"allow_unverified": False, "allow_yanked": False, "sigstore_trusted_root": None},
+        {"allow_unverified": False, "allow_yanked": False},
         policy_kwargs(resolve_policy([])),
     )
 
     # A non-default policy is threaded value for value.
     asserts.equals(
         env,
-        {
-            "allow_unverified": True,
-            "allow_yanked": True,
-            "sigstore_trusted_root": "//trust:trusted-root.json",
-        },
-        policy_kwargs(resolve_policy([_tag(
-            "root",
-            True,
-            allow_unverified = True,
-            allow_yanked = True,
-            sigstore_trusted_root = "//trust:trusted-root.json",
-        )])),
+        {"allow_unverified": True, "allow_yanked": True},
+        policy_kwargs(resolve_policy([_tag("root", True, allow_unverified = True, allow_yanked = True)])),
     )
     return unittest.end(env)
 

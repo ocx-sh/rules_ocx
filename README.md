@@ -127,34 +127,25 @@ honored by the repository rules:
 Passed through to repo rules as well:
 `OCX_INDEX`, `OCX_OFFLINE`,
 `OCX_FROZEN`, `OCX_REMOTE`, `OCX_JOBS`, `OCX_DEFAULT_REGISTRY`, `OCX_CONFIG`,
-`OCX_NO_CONFIG`, `OCX_MANAGED_CONFIG`,
-`OCX_SIGSTORE_TRUSTED_ROOT` and `OCX_EXTRA_CA_CERTS` (extra TLS roots, for
+`OCX_NO_CONFIG`, `OCX_MANAGED_CONFIG`
+and `OCX_EXTRA_CA_CERTS` (extra TLS roots, for
 example a corporate proxy CA). Together with `OCX_MIRRORS` and
 `OCX_INSECURE_REGISTRIES` above, that is the whole forwarded set. `OCX_HOME` is
 never forwarded: every `ocx` run gets a fresh scratch `OCX_HOME`.
 
-The two path-valued ones (`OCX_CONFIG` and
-`OCX_SIGSTORE_TRUSTED_ROOT`) must be **absolute**. A repository rule runs from
+`OCX_CONFIG` must be **absolute**. A repository rule runs from
 Bazel's own working directory, so a relative value names a different file than
 it does in your shell. Bazel cannot watch it. It is refused rather than
 forwarded unwatched. `OCX_CONFIG` is a list separated like `PATH` (`:` on Unix,
 `;` on Windows); every entry must be absolute and is watched.
-
-`file://` on the trusted root is the one accepted spelling. It is forwarded
-verbatim and watched at the path behind the prefix, which must itself be
-absolute. Any other scheme, and `file://` on the other
-two, are refused like any relative value.
 
 `OCX_NO_VERIFY` and `OCX_ALLOW_YANKED` are **not** among them. Those two knobs
 are never read from the environment. They are written on every invocation, so
 an exported value cannot switch verification off or let a yanked package through.
 Ask for either explicitly with `ocx.policy(...)` below.
 
-`OCX_SIGSTORE_TRUSTED_ROOT` is site-authoritative. With no
-`sigstore_trusted_root` attr set, an exported value replaces the trust anchor
-that signatures are checked against. `OCX_MIRRORS` and
-`OCX_INSECURE_REGISTRIES` redirect the transport. Set `sigstore_trusted_root`
-and pin digests (`ocx.lock`, or an `@sha256:` reference) to close both.
+`OCX_MIRRORS` and `OCX_INSECURE_REGISTRIES` redirect the transport. Pin
+digests (`ocx.lock`, or an `@sha256:` reference) to close that.
 
 `OCX_PROJECT`, `OCX_QUIET`, `OCX_NO_PROJECT`
 and `OCX_NO_CONFIG_REFRESH` are
@@ -175,7 +166,6 @@ Guide: <https://ocx.sh/integrations/bazel/concepts/trust-and-config/>.
 ocx.policy(
     allow_unverified = True,       # OCX_NO_VERIFY=1 on every ocx call
     allow_yanked = True,           # OCX_ALLOW_YANKED=1
-    sigstore_trusted_root = "//:trusted-root.json",
 )
 ```
 
@@ -184,7 +174,7 @@ verification. ocx attaches that only under an operator-configured
 `[[trust.policy]]`, so these attrs can only decline to switch it off. A
 non-root or duplicate tag fails the build before any repository is declared.
 
-Root-only governs the **tag**. The same three attrs also sit on the public
+Root-only governs the **tag**. The same two attrs also sit on the public
 `ocx_set_repo` rule in `//ocx:defs.bzl`. A module that declares that rule
 directly, instead of going through this extension, sets its own posture.
 
@@ -216,14 +206,34 @@ ocx.project(
     ocx_lock = "//:ocx.lock",
     platforms = ["linux/amd64"],
     config = "//:ocx-config.toml",  # committed site config
-    no_config = True,               # ignore every discovered tier
+    no_config = True,               # ignore the discovered tiers
 )
 ```
 
 `config` sets `OCX_CONFIG` and overrides an ambient one. `no_config` sets
-`OCX_NO_CONFIG=1` and drops the system, user and managed tiers. It keeps an
-explicit `config`, and it blanks an ambient `OCX_CONFIG`. Together the two attrs are the hermetic pattern: the
-build reads exactly the file you committed.
+`OCX_NO_CONFIG=1` and drops the user and managed tiers and every section of the
+system config that it does not lock. It keeps an explicit `config`, and it
+blanks an ambient `OCX_CONFIG`. Together the two attrs are the hermetic
+pattern: the build reads the file you committed, plus whatever the system
+config locks.
+
+**Pinning a Sigstore trusted root.** ocx takes the trusted root of a verifying
+fetch from a `[sigstore."<fulcio host>"]` table in its config tiers. Every run
+has a scratch `$OCX_HOME`, so its `sigstore/trusted-root.json` convention file
+never exists. A build pins the root in the file `config` names:
+
+```toml
+# ocx-config.toml, named by config = "//:ocx-config.toml"
+[sigstore."fulcio.sigstore.dev"]   # or your own Fulcio host
+trusted_root_json = '''{ ...the trusted-root document... }'''
+```
+
+The table supplies the root. Verification still needs an operator
+`[[trust.policy]]`. `config` reaches ocx by path, not as a copy, so
+`trusted_root = "trusted-root.json"` resolves against the directory of that
+config file, and Bazel watches only the config file: an edit to a root kept
+beside it does not refetch. `trusted_root_json` inlines the document, so the one
+watched file carries it. A table the system config locks wins over `config`.
 
 **Managed config in CI**: a `[managed]` source that is required (the default)
 but has never been synced exits **78 on every ocx command**. The repository

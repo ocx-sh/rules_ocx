@@ -50,8 +50,7 @@ def _env_ctx(
         no_config = False,
         config = None,
         allow_unverified = False,
-        allow_yanked = False,
-        sigstore_trusted_root = None):
+        allow_yanked = False):
     """A repository_ctx stand-in for make_ocx_env().
 
     `path` returns the string it was given, resolved against a fixed repo root
@@ -67,8 +66,6 @@ def _env_ctx(
         config: the `config` attr (a path string stands in for the label).
         allow_unverified: the POLICY_ATTRS `allow_unverified` attr.
         allow_yanked: the POLICY_ATTRS `allow_yanked` attr.
-        sigstore_trusted_root: the POLICY_ATTRS `sigstore_trusted_root` attr
-            (a path string stands in for the label).
 
     Returns:
         the fake ctx struct.
@@ -106,7 +103,6 @@ def _env_ctx(
             config = config,
             allow_unverified = allow_unverified,
             allow_yanked = allow_yanked,
-            sigstore_trusted_root = sigstore_trusted_root,
         ),
     )
 
@@ -117,7 +113,6 @@ _AMBIENT = {
     "OCX_HOME": "/home/u/.ocx",
     "OCX_CONFIG": "/site/config.toml",
     "OCX_MIRRORS": "https://mirror.example",
-    "OCX_SIGSTORE_TRUSTED_ROOT": "/site/trusted-root.json",
     # The two weakening knobs, exported three layers up in a CI image, and the
     # project-walk selector a parent `ocx exec` leaks into its children.
     "OCX_NO_VERIFY": "1",
@@ -167,17 +162,6 @@ def _make_ocx_env_test_impl(ctx):
     asserts.equals(env, "1", blanked["OCX_NO_CONFIG"])
     asserts.equals(env, "", blanked["OCX_CONFIG"], "OCX_CONFIG survived no_config")
 
-    # C-003: a trust root is not a config tier, so no_config leaves it alone —
-    # with no_config plus a `config` label carrying [[trust.policy]], ocx still
-    # reads the env rung. It is watched outside the gate, or an edit would not
-    # refetch.
-    asserts.equals(env, "/site/trusted-root.json", blanked.get("OCX_SIGSTORE_TRUSTED_ROOT", "<absent>"))
-    asserts.true(
-        env,
-        "/site/trusted-root.json" in hermetic.watched,
-        "the surviving ambient trust root is not watched",
-    )
-
     # The attrs are what the caller did ask for, so they are reinstated over
     # the blanks.
     attrs = make_ocx_env(
@@ -191,45 +175,12 @@ def _make_ocx_env_test_impl(ctx):
     asserts.equals(env, "/w/cfg.toml", attrs["OCX_CONFIG"])
 
     # A translucent label attr replaces the ambient value and is watched —
-    # ctx.path() alone registers nothing; the shadowed ambient
-    # file is not, since nothing reads it any more.
-    pinned = _env_ctx(env = _AMBIENT, sigstore_trusted_root = "/w/trusted-root.json")
-    asserts.equals(
-        env,
-        "/w/trusted-root.json",
-        make_ocx_env(pinned, host).env.get("OCX_SIGSTORE_TRUSTED_ROOT", "<absent>"),
-    )
-    asserts.true(env, "/w/trusted-root.json" in pinned.watched, "the attr trust root is not watched")
-    asserts.false(
-        env,
-        "/site/trusted-root.json" in pinned.watched,
-        "the shadowed ambient trust root is still watched",
-    )
-
-    # A `file://` trust root is a spelling ocx accepts at exactly this door
-    # (FileReference::parse, ocx-sh/ocx#379), so it is forwarded verbatim —
-    # and watched at the path behind the prefix, so editing the trust anchor
-    # refetches. Case-insensitive, matching the prefix ocx consumes; the guard
-    # cases pin the other half — no other row and no other scheme takes this
-    # branch, and a `file://` whose remainder is relative is refused like any
-    # other relative value.
-    for spelling in ["FILE:///opt/trusted-root.json", "file:///opt/trusted-root.json"]:
-        url = _env_ctx(env = dict(_AMBIENT, OCX_SIGSTORE_TRUSTED_ROOT = spelling))
-        asserts.equals(
-            env,
-            spelling,
-            make_ocx_env(url, host).env.get("OCX_SIGSTORE_TRUSTED_ROOT", "<absent>"),
-        )
-        asserts.true(
-            env,
-            "/opt/trusted-root.json" in url.watched,
-            spelling + " was not watched at the path behind the prefix",
-        )
-        asserts.false(
-            env,
-            spelling in url.watched,
-            "the URL spelling itself was handed to ctx.watch()",
-        )
+    # ctx.path() alone registers nothing; the shadowed ambient file is not,
+    # since nothing reads it any more.
+    replaced = _env_ctx(env = _AMBIENT, config = "/w/cfg.toml")
+    asserts.equals(env, "/w/cfg.toml", make_ocx_env(replaced, host).env["OCX_CONFIG"])
+    asserts.true(env, "/w/cfg.toml" in replaced.watched, "the attr config is not watched")
+    asserts.false(env, "/site/config.toml" in replaced.watched, "the shadowed ambient config is still watched")
 
     # The store lives inside the repository being fetched, which cannot be
     # watched — so ocx's ~/.ocx rung is dropped rather than pointed at a path
@@ -279,16 +230,15 @@ _PASSTHROUGH_ENV = [
     "OCX_MANAGED_CONFIG",
     "OCX_EXTRA_CA_CERTS",
     "OCX_CONFIG",
-    "OCX_SIGSTORE_TRUSTED_ROOT",
     "OCX_NO_CONFIG",
 ]
 
 def _passthrough_env_test_impl(ctx):
-    """W17/F5: all 13 forwarded env vars, and nothing else."""
+    """W17/F5: all 12 forwarded env vars, and nothing else."""
     env = unittest.begin(ctx)
     forwarded = [key for key, row in OCX_ENV_CLASSES.items() if row.cls in ["site", "translucent"]]
     asserts.equals(env, _PASSTHROUGH_ENV, forwarded)
-    asserts.equals(env, 13, len(forwarded))
+    asserts.equals(env, 12, len(forwarded))
 
     # The weakening pair is explicit-only: reading either with getenv() puts
     # an ambient value back in charge of what the build verifies and accepts,
@@ -347,17 +297,9 @@ _GUARD_CASES = {
     "retry_78": "exit 78",
     "retry_82": "exit 82",
     # C-003: a relative ambient translucent `path` row is forwarded to ocx but
-    # unwatchable, so it is refused rather than silently left unwatched. The
-    # `file://` carve-out is scoped to the one row ocx parses as a file
-    # reference and to that one scheme: on any other row (`OCX_CONFIG`, whose
-    # value is a plain PathBuf::from) and under any other scheme the string is
-    # a relative path to ocx, so the same refusal stands — and so does it on
-    # that row when the path behind the prefix is itself relative.
+    # unwatchable, so it is refused rather than silently left unwatched.
     "relative_translucent_path": "must be an absolute path",
     "relative_config_list_entry": "must be an absolute path",
-    "file_url_wrong_row": "must be an absolute path",
-    "file_url_relative": "must be an absolute path",
-    "url_wrong_scheme": "must be an absolute path",
     # The sysexits a verifying fetch or a config load raises. Each case scripts a
     # trailing 0 that is reached only on a retry, so the same target proves the
     # hint text *and* that _RETRYABLE did not grow: auto-retrying 82 would cost
@@ -381,27 +323,6 @@ def _guard_impl(ctx):
     elif case == "relative_config_list_entry":
         make_ocx_env(
             _env_ctx(env = {"OCX_HOME": "/home/u/.ocx", "OCX_CONFIG": "/a/one.toml:two.toml"}),
-            host_info("linux", "amd64"),
-        )
-    elif case == "file_url_wrong_row":
-        make_ocx_env(
-            _env_ctx(env = {"OCX_HOME": "/home/u/.ocx", "OCX_CONFIG": "file:///etc/ocx/config.toml"}),
-            host_info("linux", "amd64"),
-        )
-    elif case == "file_url_relative":
-        make_ocx_env(
-            _env_ctx(env = {
-                "OCX_HOME": "/home/u/.ocx",
-                "OCX_SIGSTORE_TRUSTED_ROOT": "file://trusted-root.json",
-            }),
-            host_info("linux", "amd64"),
-        )
-    elif case == "url_wrong_scheme":
-        make_ocx_env(
-            _env_ctx(env = {
-                "OCX_HOME": "/home/u/.ocx",
-                "OCX_SIGSTORE_TRUSTED_ROOT": "https://corp/trusted-root.json",
-            }),
             host_info("linux", "amd64"),
         )
     else:

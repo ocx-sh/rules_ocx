@@ -25,13 +25,15 @@ Pass both with `--repo_env` and add `--lockfile_mode=off`, because the pair is n
 
 ## Forwarded unchanged
 
-`OCX_INDEX`, `OCX_OFFLINE`, `OCX_FROZEN`, `OCX_REMOTE`, `OCX_JOBS`, `OCX_DEFAULT_REGISTRY`, `OCX_CONFIG`, `OCX_NO_CONFIG`, `OCX_MANAGED_CONFIG` and `OCX_SIGSTORE_TRUSTED_ROOT`.
+`OCX_INDEX`, `OCX_OFFLINE`, `OCX_FROZEN`, `OCX_REMOTE`, `OCX_JOBS`, `OCX_DEFAULT_REGISTRY`, `OCX_CONFIG`, `OCX_NO_CONFIG` and `OCX_MANAGED_CONFIG`.
 Together with the mirror and transport variables above, this is the whole forwarded set.
 
-`OCX_CONFIG` and `OCX_SIGSTORE_TRUSTED_ROOT` must be absolute paths.
-`OCX_CONFIG` is a list separated like `PATH` (`:` on Unix, `;` on Windows), and every entry must be absolute and is watched.
+`OCX_CONFIG` must be an absolute path.
+It is a list separated like `PATH` (`:` on Unix, `;` on Windows), and every entry must be absolute and is watched.
 A relative value is refused, because a repository rule runs from Bazel's own working directory and cannot watch it.
-`file://` is accepted only on `OCX_SIGSTORE_TRUSTED_ROOT`, and the path behind the prefix must be absolute.
+
+A Sigstore trusted root is not an environment variable of the fetch.
+Pin one in a `[sigstore."<fulcio host>"]` table of the file the `config` attribute names, as [Trust and config](../concepts/trust-and-config.md#pinning-a-sigstore-trusted-root) shows.
 
 `OCX_HOME` is never forwarded. Every `ocx` run gets a fresh scratch `OCX_HOME` inside its own directory, deleted before the run returns.
 

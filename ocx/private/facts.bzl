@@ -196,7 +196,7 @@ def fact_hit(tag, stored, update_names = []):
         return False
     return tag.kind != "index" or value["snapshot"]["files"] == [list(row) for row in tag.snapshot_files or []]
 
-def manifest_env(home, config, no_config, allow_unverified, allow_yanked, trusted_root):
+def manifest_env(home, config, no_config, allow_unverified, allow_yanked):
     """The environment of one `ocx vendor --manifest-only` run.
 
     Built from the arguments alone, with no getenv and no watch: the pinned
@@ -211,7 +211,6 @@ def manifest_env(home, config, no_config, allow_unverified, allow_yanked, truste
         no_config: the tag's `no_config`.
         allow_unverified: resolved ocx.policy() `allow_unverified`.
         allow_yanked: resolved ocx.policy() `allow_yanked`.
-        trusted_root: absolute path of the policy's `sigstore_trusted_root`, or "".
 
     Returns:
         environment dict.
@@ -228,8 +227,6 @@ def manifest_env(home, config, no_config, allow_unverified, allow_yanked, truste
         env["OCX_NO_CONFIG"] = "1"
     if config:
         env["OCX_CONFIG"] = config
-    if trusted_root:
-        env["OCX_SIGSTORE_TRUSTED_ROOT"] = trusted_root
     env.update(policy_exports(allow_unverified, allow_yanked))
     return env
 

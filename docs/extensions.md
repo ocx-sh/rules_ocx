@@ -25,7 +25,7 @@ from the process.
 ocx = use_extension("@rules_ocx//ocx:extensions.bzl", "ocx")
 ocx.download(<a href="#ocx.download-dist_manifest">dist_manifest</a>, <a href="#ocx.download-triple">triple</a>, <a href="#ocx.download-version">version</a>)
 ocx.package(<a href="#ocx.package-name">name</a>, <a href="#ocx.package-blob_dirs">blob_dirs</a>, <a href="#ocx.package-config">config</a>, <a href="#ocx.package-index">index</a>, <a href="#ocx.package-no_config">no_config</a>, <a href="#ocx.package-package">package</a>, <a href="#ocx.package-platforms">platforms</a>)
-ocx.policy(<a href="#ocx.policy-allow_unverified">allow_unverified</a>, <a href="#ocx.policy-allow_yanked">allow_yanked</a>, <a href="#ocx.policy-sigstore_trusted_root">sigstore_trusted_root</a>)
+ocx.policy(<a href="#ocx.policy-allow_unverified">allow_unverified</a>, <a href="#ocx.policy-allow_yanked">allow_yanked</a>)
 ocx.project(<a href="#ocx.project-name">name</a>, <a href="#ocx.project-bindings">bindings</a>, <a href="#ocx.project-blob_dirs">blob_dirs</a>, <a href="#ocx.project-config">config</a>, <a href="#ocx.project-groups">groups</a>, <a href="#ocx.project-no_config">no_config</a>, <a href="#ocx.project-ocx_lock">ocx_lock</a>, <a href="#ocx.project-ocx_toml">ocx_toml</a>, <a href="#ocx.project-platforms">platforms</a>)
 </pre>
 
@@ -67,9 +67,9 @@ Vendors a single OCX package from an OCI registry, one set per platform, behind 
 | :------------- | :------------- | :------------- | :------------- | :------------- |
 | <a id="ocx.package-name"></a>name |  Name of the generated hub repository.   | <a href="https://bazel.build/concepts/labels#target-names">Name</a> | required |  |
 | <a id="ocx.package-blob_dirs"></a>blob_dirs |  Directories of pre-fetched blobs, each passed to ocx as `--blob-dir` so the vendor runs offline.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="ocx.package-config"></a>config |  An ocx site config.toml (mirrors, registries) layered over the host's discovered config — not the project ocx.toml; sets OCX_CONFIG for every invocation, overriding an ambient one, and is watched. Combine with no_config for a hermetic configuration.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+| <a id="ocx.package-config"></a>config |  An ocx site config.toml (mirrors, registries) layered over the host's discovered config — not the project ocx.toml; sets OCX_CONFIG for every invocation, overriding an ambient one, and is watched. A `[sigstore."<host>"]` table in it pins a Sigstore trusted root. Combine with no_config for a hermetic configuration.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
 | <a id="ocx.package-index"></a>index |  Committed ocx index snapshot directory (created with `ocx --index <dir> index update <package>`). When set, tag resolution is frozen to the snapshot.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
-| <a id="ocx.package-no_config"></a>no_config |  Reach for it when a corporate managed config must not reach the build: ignores the host's discovered tiers (/etc, the user config, $OCX_HOME/config.toml) and the managed-config snapshot, and opts out of the exit-78 gate a required-but-unsynced managed config raises.   | Boolean | optional |  `False`  |
+| <a id="ocx.package-no_config"></a>no_config |  Reach for it when a corporate managed config must not reach the build: ignores the host's discovered tiers (the user config, $OCX_HOME/config.toml) and the managed-config snapshot, keeps the sections the system config locks, and opts out of the exit-78 gate a required-but-unsynced managed config raises.   | Boolean | optional |  `False`  |
 | <a id="ocx.package-package"></a>package |  Fully-qualified identifier: 'registry/repo[:tag][@sha256:…]'. Every declaration is locked: `MODULE.bazel.lock` records the platform manifest digest each listed platform resolved to, and a tag resolves again only on a fact miss.   | String | required |  |
 | <a id="ocx.package-platforms"></a>platforms |  Full ocx platform strings to provision ('linux/amd64+libc.glibc', ...), exactly as the lock keys them. Every one must be a platform the lock serves: a platform it cannot serve fails resolution naming it, and none is dropped silently.   | List of strings | required |  |
 
@@ -77,15 +77,14 @@ Vendors a single OCX package from an OCI registry, one set per platform, behind 
 
 ### policy
 
-Sets the build's weakening posture — unverified installs, yanked releases, a pinned sigstore trusted root — as a function of MODULE.bazel alone. Root module only; at most one.
+Sets the build's weakening posture — unverified installs, yanked releases — as a function of MODULE.bazel alone. Root module only; at most one.
 
 **Attributes**
 
 | Name  | Description | Type | Mandatory | Default |
 | :------------- | :------------- | :------------- | :------------- | :------------- |
-| <a id="ocx.policy-allow_unverified"></a>allow_unverified |  When true, sets OCX_NO_VERIFY=1 for every invocation — ocx's own documented equivalent of `--no-verify`, so no verify flag is ever put on an argv. When false, OCX_NO_VERIFY=0 is written anyway, so an ambient value cannot switch verification off. It cannot switch verification *on*: ocx attaches that only under an operator-configured `[[trust.policy]]`, so this attr can only decline to disable it — and `no_config = True` prunes the discovered tiers that policy lives in, so there is then nothing to decline and verification is off either way.   | Boolean | optional |  `False`  |
+| <a id="ocx.policy-allow_unverified"></a>allow_unverified |  When true, sets OCX_NO_VERIFY=1 for every invocation — ocx's own documented equivalent of `--no-verify`, so no verify flag is ever put on an argv. When false, OCX_NO_VERIFY=0 is written anyway, so an ambient value cannot switch verification off. It cannot switch verification *on*: ocx attaches that only under an operator-configured `[[trust.policy]]`, so this attr can only decline to disable it — and `no_config = True` prunes every discovered policy except one the system config locks, so there is then nothing to decline unless a locked system policy applies.   | Boolean | optional |  `False`  |
 | <a id="ocx.policy-allow_yanked"></a>allow_yanked |  Whether resolution may fall back to a yanked release — sets OCX_ALLOW_YANKED for every invocation.   | Boolean | optional |  `False`  |
-| <a id="ocx.policy-sigstore_trusted_root"></a>sigstore_trusted_root |  A sigstore trusted-root.json pinned in-tree. Sets OCX_SIGSTORE_TRUSTED_ROOT for every invocation, overriding the ambient `<OCX_HOME>/sigstore/trusted-root.json` rung, and the file is watched.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
 
 <a id="ocx.project"></a>
 
@@ -100,9 +99,9 @@ Vendors the toolchain of a workspace ocx.toml + ocx.lock, one set per platform, 
 | <a id="ocx.project-name"></a>name |  Name of the generated hub repository.   | <a href="https://bazel.build/concepts/labels#target-names">Name</a> | required |  |
 | <a id="ocx.project-bindings"></a>bindings |  Binding names to vendor; empty = every binding of the selected groups.   | List of strings | optional |  `[]`  |
 | <a id="ocx.project-blob_dirs"></a>blob_dirs |  Directories of pre-fetched blobs, each passed to ocx as `--blob-dir` so the vendor runs offline.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="ocx.project-config"></a>config |  An ocx site config.toml (mirrors, registries) layered over the host's discovered config — not the project ocx.toml; sets OCX_CONFIG for every invocation, overriding an ambient one, and is watched. Combine with no_config for a hermetic configuration.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
+| <a id="ocx.project-config"></a>config |  An ocx site config.toml (mirrors, registries) layered over the host's discovered config — not the project ocx.toml; sets OCX_CONFIG for every invocation, overriding an ambient one, and is watched. A `[sigstore."<host>"]` table in it pins a Sigstore trusted root. Combine with no_config for a hermetic configuration.   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
 | <a id="ocx.project-groups"></a>groups |  ocx.toml groups to vendor. Reserved names: 'default' = the top-level [tools] table, 'all' = default + every group.   | List of strings | optional |  `[]`  |
-| <a id="ocx.project-no_config"></a>no_config |  Reach for it when a corporate managed config must not reach the build: ignores the host's discovered tiers (/etc, the user config, $OCX_HOME/config.toml) and the managed-config snapshot, and opts out of the exit-78 gate a required-but-unsynced managed config raises.   | Boolean | optional |  `False`  |
+| <a id="ocx.project-no_config"></a>no_config |  Reach for it when a corporate managed config must not reach the build: ignores the host's discovered tiers (the user config, $OCX_HOME/config.toml) and the managed-config snapshot, keeps the sections the system config locks, and opts out of the exit-78 gate a required-but-unsynced managed config raises.   | Boolean | optional |  `False`  |
 | <a id="ocx.project-ocx_lock"></a>ocx_lock |  The committed ocx.lock next to `ocx_toml`; its text is part of the recorded fact, so an edit recomputes it.   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
 | <a id="ocx.project-ocx_toml"></a>ocx_toml |  The project ocx.toml.   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
 | <a id="ocx.project-platforms"></a>platforms |  Full ocx platform strings to provision ('linux/amd64+libc.glibc', ...), exactly as the lock keys them. Every one must be a platform the lock serves: a platform it cannot serve fails resolution naming it, and none is dropped silently.   | List of strings | required |  |

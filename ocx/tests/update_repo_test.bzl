@@ -24,19 +24,17 @@ def _quote_test_impl(ctx):
 def _env_test_impl(ctx):
     env = unittest.begin(ctx)
     pinned = {"OCX_PROJECT": "", "OCX_QUIET": "0", "OCX_NO_PROJECT": "1", "OCX_NO_CONFIG_REFRESH": "1"}
-    plain = update_env(False, "", "", False, False)
+    plain = update_env(False, "", False, False)
     asserts.equals(env, dict(pinned, OCX_NO_VERIFY = "0", OCX_ALLOW_YANKED = "0"), plain, "defaults")
     asserts.equals(env, ["OCX_PROJECT", "OCX_QUIET", "OCX_NO_PROJECT", "OCX_NO_CONFIG_REFRESH", "OCX_NO_VERIFY", "OCX_ALLOW_YANKED"], list(plain.keys()), "order")
-    hermetic = update_env(True, "", "", False, False)
+    hermetic = update_env(True, "", False, False)
     asserts.equals(env, "", hermetic["OCX_CONFIG"], "no_config blanks OCX_CONFIG")
     asserts.equals(env, "1", hermetic["OCX_NO_CONFIG"], "no_config sets OCX_NO_CONFIG")
     asserts.false(env, "OCX_NO_CONFIG" in plain or "OCX_CONFIG" in plain, "and only then")
-    both = update_env(True, "/w/c.toml", "/w/root.json", True, True)
+    both = update_env(True, "/w/c.toml", True, True)
     asserts.equals(env, "/w/c.toml", both["OCX_CONFIG"], "a declared config outranks the blank")
-    asserts.equals(env, "/w/root.json", both["OCX_SIGSTORE_TRUSTED_ROOT"], "trusted root")
     asserts.equals(env, "1", both["OCX_NO_VERIFY"], "allow_unverified")
     asserts.equals(env, "1", both["OCX_ALLOW_YANKED"], "allow_yanked")
-    asserts.false(env, "OCX_SIGSTORE_TRUSTED_ROOT" in plain, "no trusted root unless declared")
     return unittest.end(env)
 
 def _args_test_impl(ctx):

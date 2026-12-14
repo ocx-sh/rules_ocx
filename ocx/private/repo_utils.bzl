@@ -12,7 +12,7 @@ load(":versions.bzl", "MIN_OCX_VERSION")
 
 visibility(["//ocx", "//ocx/tests"])
 
-def _env(cls, attr = "", path = False, value = "", hermetic = False, file_url = False, path_list = False):
+def _env(cls, attr = "", path = False, value = "", hermetic = False, path_list = False):
     """One row of OCX_ENV_CLASSES.
 
     Args:
@@ -26,16 +26,14 @@ def _env(cls, attr = "", path = False, value = "", hermetic = False, file_url = 
         value: the fixed value of a "pinned" row.
         hermetic: whether no_config blanks this key when its ambient value
             would otherwise survive.
-        file_url: whether ocx parses this row's value as a file reference, so a
-            `file://` spelling is a path to it — only a `path` row may set this.
         path_list: whether the row holds a list of paths separated like `PATH`
             (`:` on Unix, `;` on Windows), each entry checked and watched — only
             a `path` row may set this.
 
     Returns:
-        struct(cls, attr, path, value, hermetic, file_url, path_list).
+        struct(cls, attr, path, value, hermetic, path_list).
     """
-    return struct(cls = cls, attr = attr, path = path, value = value, hermetic = hermetic, file_url = file_url, path_list = path_list)
+    return struct(cls = cls, attr = attr, path = path, value = value, hermetic = hermetic, path_list = path_list)
 
 # The classified env-var table (C-001): every OCX_* key any repository rule
 # here ever sets or forwards, one row each, in insertion order. make_ocx_env()
@@ -68,7 +66,6 @@ OCX_ENV_CLASSES = {
     # translucent: ambient value forwarded, but a rule attr overrides it and
     # no_config blanks the hermetic ones.
     "OCX_CONFIG": _env("translucent", attr = "config", path = True, hermetic = True, path_list = True),
-    "OCX_SIGSTORE_TRUSTED_ROOT": _env("translucent", attr = "sigstore_trusted_root", path = True, file_url = True),
     "OCX_NO_CONFIG": _env("translucent", attr = "no_config"),
     # explicit: the build's weakening posture — never read from the ambient
     # environment (an inherited OCX_NO_VERIFY/OCX_ALLOW_YANKED must not
@@ -170,7 +167,7 @@ SYSEXIT_HINTS = {
          "platform with no build in ocx.lock ('ocx update', or drop it from the platforms " +
          "list); a required managed config never synced ('ocx config update'; no_config = " +
          "True / OCX_NO_CONFIG=1 opts out of the tier); a Sigstore trust root or trust policy " +
-         "ocx cannot load (OCX_SIGSTORE_TRUSTED_ROOT, or config.toml); an OCX_*, RUST_LOG or " +
+         "ocx cannot load (a `[sigstore.\"<host>\"]` table or `[[trust.policy]]` in a config.toml); an OCX_*, RUST_LOG or " +
          "OCX_LOG_* variable with an invalid or retired value (ocx names it: fix or unset it " +
          "in the environment Bazel runs in); a registry user variable without its token " +
          "(OCX_AUTH_<registry>_USER needs OCX_AUTH_<registry>_TOKEN, or set " +
@@ -319,16 +316,18 @@ CONFIG_ATTRS = {
         doc = "An ocx site config.toml (mirrors, registries) layered over the " +
               "host's discovered config — not the project ocx.toml. Sets OCX_CONFIG for " +
               "every invocation, overriding an ambient one, and the file is watched. " +
+              "A `[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. " +
               "Combine with no_config for a hermetic configuration.",
     ),
     "no_config": attr.bool(
         default = False,
-        doc = "Ignore the host's discovered config tiers (/etc, the user config, " +
+        doc = "Ignore the host's discovered config tiers (the user config, " +
               "$OCX_HOME/config.toml) and the managed-config snapshot — sets OCX_NO_CONFIG=1, " +
               "and blanks an ambient OCX_CONFIG, which OCX_NO_CONFIG alone does not " +
-              "prune. The `config` attr still applies. Use this when a corporate managed config must not reach the " +
-              "build; it also opts out of the exit-78 gate a required-but-unsynced managed " +
-              "config raises.",
+              "prune. The sections of /etc/ocx/config.toml that the system config locks " +
+              "still apply, and so does the `config` attr. Use this when a corporate managed config " +
+              "must not reach the build; it also opts out of the exit-78 gate a " +
+              "required-but-unsynced managed config raises.",
     ),
 }
 
@@ -346,19 +345,13 @@ POLICY_ATTRS = {
               "ambient value cannot switch verification off. It cannot switch verification " +
               "*on*: ocx attaches that only under an operator-configured `[[trust.policy]]`, " +
               "so this attr can only decline to disable it — and `no_config = True` prunes " +
-              "the discovered tiers that policy lives in, so there is then nothing to " +
-              "decline and verification is off either way.",
+              "every discovered policy except one the system config locks, so there is then " +
+              "nothing to decline unless a locked system policy applies.",
     ),
     "allow_yanked": attr.bool(
         default = False,
         doc = "Whether resolution may fall back to a yanked release — sets " +
               "OCX_ALLOW_YANKED for every invocation.",
-    ),
-    "sigstore_trusted_root": attr.label(
-        allow_single_file = True,
-        doc = "A sigstore trusted-root.json pinned in-tree. Sets OCX_SIGSTORE_TRUSTED_ROOT " +
-              "for every invocation, overriding the ambient " +
-              "`<OCX_HOME>/sigstore/trusted-root.json` rung, and the file is watched.",
     ),
 }
 
@@ -369,12 +362,12 @@ POLICY_NON_ROOT_MSG = "rules_ocx: ocx.policy() may only be used by the root modu
 POLICY_DUPLICATE_MSG = "rules_ocx: at most one ocx.policy() tag is allowed"
 
 # What every resolve_policy() answer carries when no tag decided it: the
-# no-tag case and both error cases. Spelled once so a fourth policy attr is
+# no-tag case and both error cases. Spelled once so a third policy attr is
 # one edit rather than three that can disagree.
-_NO_POLICY = {"allow_unverified": False, "allow_yanked": False, "sigstore_trusted_root": None}
+_NO_POLICY = {"allow_unverified": False, "allow_yanked": False}
 
 def resolve_policy(instances):
-    """Reduces every ocx.policy() tag instance in the module graph to one triple.
+    """Reduces every ocx.policy() tag instance in the module graph to one pair.
 
     Root-only and at most one: a dependency that loosened the graph's trust
     posture would decide what the *workspace* installs, and a second tag is two
@@ -387,11 +380,11 @@ def resolve_policy(instances):
     extension impl fail()s at one place before declaring any repository.
 
     Args:
-        instances: list of struct(module, is_root, allow_unverified, allow_yanked,
-            sigstore_trusted_root) — one per `ocx.policy()` tag over every module.
+        instances: list of struct(module, is_root, allow_unverified, allow_yanked) —
+            one per `ocx.policy()` tag over every module.
 
     Returns:
-        struct(error, allow_unverified, allow_yanked, sigstore_trusted_root).
+        struct(error, allow_unverified, allow_yanked).
         A non-empty `error` (POLICY_NON_ROOT_MSG or POLICY_DUPLICATE_MSG) means
         the caller must fail() before declaring any repo.
     """
@@ -405,14 +398,13 @@ def resolve_policy(instances):
             error = "",
             allow_unverified = tag.allow_unverified,
             allow_yanked = tag.allow_yanked,
-            sigstore_trusted_root = tag.sigstore_trusted_root,
         )
     return resolved
 
 def policy_kwargs(policy):
     """The resolved policy as the POLICY_ATTRS kwargs a repo rule declares.
 
-    Splatted at every repository declaration that runs ocx, so a fourth
+    Splatted at every repository declaration that runs ocx, so a third
     policy attr is one row in POLICY_ATTRS plus one field here rather than
     three hand-written kwarg lists that can disagree — and a dropped kwarg
     would fall back to the same `False` the default carries, i.e. be invisible.
@@ -450,8 +442,7 @@ def policy_exports(allow_unverified, allow_yanked):
 # ctx.watch() takes absolute paths only. A relative ambient value would be
 # forwarded and silently left unwatched, so it is refused rather than
 # half-honoured — same reasoning as is_absolute_path() above. The message names
-# the row's own attr: OCX_SIGSTORE_TRUSTED_ROOT's lives on ocx.policy(), not on
-# the ocx.project()/ocx.package() tag the other two belong to.
+# the row's own attr.
 RELATIVE_ENV_PATH_MSG = ("rules_ocx: {} must be an absolute path, got '{}' — a repository rule runs " +
                          "from Bazel's own working directory, so a relative value names a different " +
                          "file than it does in your shell and Bazel cannot watch it. Export an " +
@@ -503,8 +494,7 @@ def make_ocx_env(ctx, host):
 
     # OCX_NO_CONFIG only prunes the *discovered* tiers: ocx loads an explicit
     # OCX_CONFIG regardless. Empty is ocx's documented "treat as unset"; the
-    # attrs below then reinstate whatever the caller did ask for. A trusted root is not a config tier, so
-    # it carries no `hermetic` flag and survives.
+    # attrs below then reinstate whatever the caller did ask for.
     if ctx.attr.no_config:
         for key, row in OCX_ENV_CLASSES.items():
             if row.hermetic:
@@ -529,28 +519,13 @@ def make_ocx_env(ctx, host):
             else:
                 env[key] = "1"
         elif row.path and env.get(key, ""):
-            # A `file://` value on a `file_url` row still names a file: ocx
-            # reads OCX_SIGSTORE_TRUSTED_ROOT through FileReference::parse,
-            # which consumes a case-insensitive `file://` prefix at exactly
-            # this door (ocx-sh/ocx#379). Strip the prefix to get the path
-            # Bazel watches, and forward the value ocx was given verbatim.
-            # Scoped to that row and that scheme because nothing else has the
-            # grammar: the other two `path` rows are a plain PathBuf::from, and
-            # every other scheme (`https://`, a bare `foo://`) is a literal
-            # relative filename to ocx. The absoluteness test then covers both
-            # spellings — a `file://x` whose remainder is relative is refused
-            # like any other relative value, since ocx reads it as `x` from a
-            # working directory that is not the caller's.
             for entry in env[key].split(";" if host.is_windows else ":") if row.path_list else [env[key]]:
                 # An empty entry is skipped, as ocx skips it.
                 if not entry:
                     continue
-                watched = entry
-                if row.file_url and watched.lower().startswith("file://"):
-                    watched = watched[len("file://"):]
-                if not is_absolute_path(watched, host.is_windows):
+                if not is_absolute_path(entry, host.is_windows):
                     fail(RELATIVE_ENV_PATH_MSG.format(key, entry, row.attr))
-                ctx.watch(watched)
+                ctx.watch(entry)
 
     # The weakening pair, written last and unconditionally: these two rows are
     # never read from the environment, so this is the only thing that decides

@@ -82,8 +82,8 @@ package manager (https://ocx.sh, source at `../ocx`).
   written, so an exported CI variable cannot decide what a build verifies or
   accepts. A non-root or duplicate tag `fail()`s before any repo is declared.
   It cannot *enable* verification: ocx attaches that only under an operator
-  `[[trust.policy]]`, and `no_config = True` prunes the discovered tier that
-  would carry one.
+  `[[trust.policy]]`, and `no_config = True` prunes the discovered tiers that
+  would carry one, except a policy the system config locks.
 
 ## Invariants — do not violate
 
@@ -176,14 +176,15 @@ package manager (https://ocx.sh, source at `../ocx`).
   `$OCX_HOME/config.toml` → managed-config snapshot → `OCX_CONFIG` →
   `--config`. The scratch `OCX_HOME` removes the last two `$OCX_HOME` tiers
   from the client's reach; the tag's `config` label sets `OCX_CONFIG`, and
-  `no_config` prunes the discovered tiers.
+  `no_config` prunes the discovered tiers but keeps the sections the system
+  config locks (`[[trust.policy]]`, `[sigstore."<host>"]`, registries, mirrors,
+  records, telemetry, the extra CA pair).
 - Env handling is one classified table, `OCX_ENV_CLASSES`
   (`ocx/private/repo_utils.bzl`): *site* (forwarded verbatim by repository
   rules: mirrors, insecure registries, offline, index, default registry,
   extra CA certs, …), *translucent* (ambient unless a tag attr
-  overrides: `OCX_CONFIG`, `OCX_SIGSTORE_TRUSTED_ROOT`,
-  `OCX_NO_CONFIG`), *explicit* (`OCX_NO_VERIFY`, `OCX_ALLOW_YANKED`, only from
-  `ocx.policy()`) and *pinned* (a fixed value on every call). The extension
+  overrides: `OCX_CONFIG`, `OCX_NO_CONFIG`), *explicit* (`OCX_NO_VERIFY`,
+  `OCX_ALLOW_YANKED`, only from `ocx.policy()`) and *pinned* (a fixed value on every call). The extension
   reads no variable of the table (invariant 3): its `ocx vendor --manifest-only`
   run takes the pinned and explicit rows and the tag's attrs, and inherits the
   rest of the process environment through `module_ctx.execute`. That is the
@@ -191,9 +192,19 @@ package manager (https://ocx.sh, source at `../ocx`).
   must reach it, and any difference
   they cause in the tool list is caught by the set repository's cross-check.
   `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and `OCX_EXTRA_CA_CERTS` can weaken
-  transport and `OCX_SIGSTORE_TRUSTED_ROOT` trust unless the
-  `sigstore_trusted_root` attr is set; digest-pinned references and a locked
-  system config are the mitigation.
+  transport; digest-pinned references and a locked system config are the
+  mitigation.
+- **Sigstore trusted root.** The verification attached to `vendor` (and
+  `install`, `pull`) takes its root from a `[sigstore."<host>"]` table of the
+  config tiers, then `$OCX_HOME/sigstore/trusted-root.json` (never present: the
+  scratch home), the cache, TUF. The one environment variable naming a root is
+  read by `ocx package verify` and `ocx package sbom` alone, which no rule runs,
+  so rules_ocx has no attr or row for it. A build pins a root in the `config`
+  file (`trusted_root_json`, or a `trusted_root` path that resolves against that
+  file's directory: `config` reaches ocx by path, not as a copy, and only the
+  config file is watched). An ambient `OCX_CONFIG` or user config can supply a
+  table too; `no_config = True` with a `config` that carries it closes that.
+  A table the system config locks wins over `config`.
 
 ## Workflow
 
@@ -203,10 +214,9 @@ package manager (https://ocx.sh, source at `../ocx`).
 - `bazel test //...` — unit tests (no network) + docs freshness.
 - Examples under `examples/*` are the integration tests (live ocx.sh
   registry — dogfooding); each is its own module with `local_path_override`.
-  No example or e2e module sets `config`, `no_config`,
-  `sigstore_trusted_root` — that tier has unit coverage
-  only. `examples/package` does declare `ocx.policy()` at its defaults, so the
-  tag's acceptance is covered end to end; its weakening effects are not.
+  No example or e2e module sets `config` or `no_config` — that tier has unit
+  coverage only. `examples/package` does declare `ocx.policy()` at its
+  defaults, so the tag's acceptance is covered end to end; its weakening effects are not.
 - `task site:lighthouse` — Lighthouse 100x4 + budgets (`site/lighthouse.budgets.mjs`) over every built
   site page, mobile; `task site:test` is its offline unit test. CI runs both on site PRs.
 - `bazel run //docs:update` regenerates stardoc output; CI diff_tests it.

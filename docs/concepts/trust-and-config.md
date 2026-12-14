@@ -14,13 +14,12 @@ It cannot enable verification, because OCX attaches that only under an operator-
 ocx.policy(
     allow_unverified = True,       # OCX_NO_VERIFY=1 on every ocx call
     allow_yanked = True,           # OCX_ALLOW_YANKED=1
-    sigstore_trusted_root = "//:trusted-root.json",
 )
 ```
 
 With no tag, nothing is loosened.
 The tag is root-module only and at most one may exist.
-The same three attributes sit on the public `ocx_set_repo` rule, so a module that declares it directly sets its own posture.
+The same two attributes sit on the public `ocx_set_repo` rule, so a module that declares it directly sets its own posture.
 
 ## Why two environment variables never pass through
 
@@ -29,10 +28,32 @@ rules_ocx writes them on every invocation, so an exported value cannot switch ve
 An exported `OCX_ALLOW_YANKED` has no effect.
 Ask for yanked releases with `ocx.policy(allow_yanked = True)`.
 
-`OCX_SIGSTORE_TRUSTED_ROOT` is different: it is site-authoritative.
-Without the `sigstore_trusted_root` attribute, an exported value replaces the trust anchor.
-`OCX_MIRRORS` and `OCX_INSECURE_REGISTRIES` redirect the transport.
-Set `sigstore_trusted_root` and pin digests with `ocx.lock` or an `@sha256:` reference to close both.
+`OCX_MIRRORS` and `OCX_INSECURE_REGISTRIES` are different: they are site-authoritative and redirect the transport.
+Pin digests with `ocx.lock` or an `@sha256:` reference to close that.
+
+## Pinning a Sigstore trusted root
+
+OCX takes the trusted root of a verifying fetch from a `[sigstore."<fulcio host>"]` table in its config tiers.
+Every `ocx` run of rules_ocx has a scratch `OCX_HOME`, so the convention file `$OCX_HOME/sigstore/trusted-root.json` never exists.
+A build pins the root in the file the `config` attribute names:
+
+```toml
+# ocx-config.toml, named by config = "//:ocx-config.toml"
+[sigstore."fulcio.sigstore.dev"]   # or your own Fulcio host
+trusted_root_json = '''{ ...the trusted-root document... }'''
+```
+
+The table supplies the root.
+Verification still needs an operator `[[trust.policy]]`.
+
+`config` reaches OCX by path, not as a copy.
+A relative `trusted_root = "trusted-root.json"` therefore resolves against the directory of that config file.
+Bazel watches only the config file, so an edit to a root kept beside it does not refetch.
+`trusted_root_json` inlines the document, so the one watched file carries it.
+
+An ambient `OCX_CONFIG` or a user config can carry such a table too.
+`no_config = True` with a `config` that carries it closes that path.
+A table the system config locks wins over `config`.
 
 ## The config chain
 
@@ -54,13 +75,14 @@ ocx.project(
     ocx_lock = "//:ocx.lock",
     platforms = ["linux/amd64"],
     config = "//:ocx-config.toml",  # committed site config
-    no_config = True,               # ignore every discovered tier
+    no_config = True,               # ignore the discovered tiers
 )
 ```
 
 `config` sets `OCX_CONFIG`.
-`no_config` sets `OCX_NO_CONFIG=1` and drops the system, user and managed tiers.
-It also blanks an ambient `OCX_CONFIG`.
+`no_config` sets `OCX_NO_CONFIG=1` and drops the user and managed tiers.
+The system config keeps the sections it locks and loses the rest.
+`no_config` also blanks an ambient `OCX_CONFIG`.
 
 ## Patches
 

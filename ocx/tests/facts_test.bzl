@@ -78,7 +78,7 @@ def _stored_shape_test_impl(ctx):
 
 def _manifest_env_test_impl(ctx):
     env = unittest.begin(ctx)
-    plain = manifest_env("/h", "", False, False, False, "")
+    plain = manifest_env("/h", "", False, False, False)
     asserts.equals(env, "/h", plain["OCX_HOME"])
     asserts.equals(env, "1", plain["OCX_NO_PROJECT"], "a pinned row")
     asserts.equals(env, "0", plain["OCX_NO_VERIFY"], "the explicit policy rows are always written")
@@ -86,12 +86,11 @@ def _manifest_env_test_impl(ctx):
     asserts.false(env, "OCX_CONFIG" in plain, "no ambient or site row is read or forwarded")
     asserts.false(env, "OCX_NO_CONFIG" in plain)
 
-    full = manifest_env("/h", "/c.toml", True, True, True, "/root.json")
+    full = manifest_env("/h", "/c.toml", True, True, True)
     asserts.equals(env, "/c.toml", full["OCX_CONFIG"])
     asserts.equals(env, "1", full["OCX_NO_CONFIG"])
     asserts.equals(env, "1", full["OCX_NO_VERIFY"])
     asserts.equals(env, "1", full["OCX_ALLOW_YANKED"])
-    asserts.equals(env, "/root.json", full["OCX_SIGSTORE_TRUSTED_ROOT"])
     return unittest.end(env)
 
 def _decode_test_impl(ctx):

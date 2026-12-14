@@ -74,7 +74,8 @@ _project = tag_class(
         "config": attr.label(
             doc = "An ocx site config.toml (mirrors, registries) layered over the " +
                   "host's discovered config — not the project ocx.toml; sets OCX_CONFIG for " +
-                  "every invocation, overriding an ambient one, and is watched. Combine with " +
+                  "every invocation, overriding an ambient one, and is watched. A " +
+                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. Combine with " +
                   "no_config for a hermetic configuration.",
         ),
         "groups": attr.string_list(
@@ -84,8 +85,9 @@ _project = tag_class(
         "no_config": attr.bool(
             default = False,
             doc = "Reach for it when a corporate managed config must not reach the build: " +
-                  "ignores the host's discovered tiers (/etc, the user config, " +
-                  "$OCX_HOME/config.toml) and the managed-config snapshot, and opts out of the " +
+                  "ignores the host's discovered tiers (the user config, " +
+                  "$OCX_HOME/config.toml) and the managed-config snapshot, keeps the sections " +
+                  "the system config locks, and opts out of the " +
                   "exit-78 gate a required-but-unsynced managed config raises.",
         ),
         "ocx_lock": attr.label(
@@ -104,11 +106,10 @@ _project = tag_class(
 )
 
 _policy = tag_class(
-    doc = "Sets the build's weakening posture — unverified installs, yanked releases, a " +
-          "pinned sigstore trusted root — as a function of MODULE.bazel alone. Root module " +
-          "only; at most one.",
+    doc = "Sets the build's weakening posture — unverified installs, yanked releases — " +
+          "as a function of MODULE.bazel alone. Root module only; at most one.",
     # The same schema the repository rules declare: one wording, one default,
-    # and a fourth policy attr is one row there rather than two that can
+    # and a third policy attr is one row there rather than two that can
     # disagree.
     attrs = POLICY_ATTRS,
 )
@@ -124,7 +125,8 @@ _package = tag_class(
         "config": attr.label(
             doc = "An ocx site config.toml (mirrors, registries) layered over the " +
                   "host's discovered config — not the project ocx.toml; sets OCX_CONFIG for " +
-                  "every invocation, overriding an ambient one, and is watched. Combine with " +
+                  "every invocation, overriding an ambient one, and is watched. A " +
+                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. Combine with " +
                   "no_config for a hermetic configuration.",
         ),
         "index": attr.label(
@@ -135,8 +137,9 @@ _package = tag_class(
         "no_config": attr.bool(
             default = False,
             doc = "Reach for it when a corporate managed config must not reach the build: " +
-                  "ignores the host's discovered tiers (/etc, the user config, " +
-                  "$OCX_HOME/config.toml) and the managed-config snapshot, and opts out of the " +
+                  "ignores the host's discovered tiers (the user config, " +
+                  "$OCX_HOME/config.toml) and the managed-config snapshot, keeps the sections " +
+                  "the system config locks, and opts out of the " +
                   "exit-78 gate a required-but-unsynced managed config raises.",
         ),
         "package": attr.string(
@@ -243,7 +246,6 @@ def _resolve(mctx, binary, host, policy, tier, kind, tag, lock_text, attempt = "
         project = str(mctx.path(work + "/project/ocx.toml"))
     index = getattr(tag, "index", None)  # the project tag has none
     config = str(mctx.path(tag.config)) if tag.config else ""
-    trusted_root = str(mctx.path(policy.sigstore_trusted_root)) if policy.sigstore_trusted_root else ""
 
     if not tag.platforms:
         fail(hub_platform_error([]))
@@ -267,7 +269,7 @@ def _resolve(mctx, binary, host, policy, tier, kind, tag, lock_text, attempt = "
         if built.error:
             fail(built.error)
         argv = resolve_args(kind, built.args)
-        env = manifest_env(str(mctx.path(scratch + "/home")), config, tag.no_config, policy.allow_unverified, policy.allow_yanked, trusted_root)
+        env = manifest_env(str(mctx.path(scratch + "/home")), config, tag.no_config, policy.allow_unverified, policy.allow_yanked)
         run_ocx(mctx, binary, argv, env, "ocx vendor --manifest-only for '{}'".format(platform), host.is_windows, _hint(kind, tag))
         text = mctx.read(out.get_child("manifest.json"), watch = "no")
         parsed = parse_manifest(text, manifest_only = True)
@@ -290,7 +292,6 @@ def _ocx_impl(module_ctx):
             is_root = mod.is_root,
             allow_unverified = tag.allow_unverified,
             allow_yanked = tag.allow_yanked,
-            sigstore_trusted_root = tag.sigstore_trusted_root,
         )
         for mod in module_ctx.modules
         for tag in mod.tags.policy
@@ -469,7 +470,6 @@ def _ocx_impl(module_ctx):
                         ("toml", tag.ocx_toml if tier == "project" else None),
                         ("index", tag.index if tier == "package" else None),
                         ("config", tag.config),
-                        ("trusted_root", policy.sigstore_trusted_root),
                     ]:
                         if label:
                             update_files["{}:{}".format(tag.name, suffix)] = label

@@ -48,17 +48,16 @@ def quote_arg(value):
     """
     return "'" + value.replace("$", "$$").replace("'", "'\\''") + "'"
 
-def update_env(no_config, config, trusted_root, allow_unverified, allow_yanked):
+def update_env(no_config, config, allow_unverified, allow_yanked):
     """The environment of one update run (pure).
 
     The pinned rows of OCX_ENV_CLASSES, then (`no_config`) the hermetic rows
-    blanked and `OCX_NO_CONFIG=1`, then the declared `OCX_CONFIG` and
-    `OCX_SIGSTORE_TRUSTED_ROOT`, then the policy pair, always written.
+    blanked and `OCX_NO_CONFIG=1`, then the declared `OCX_CONFIG`, then the
+    policy pair, always written.
 
     Args:
         no_config: the declaration's `no_config`.
         config: absolute path of the declared config file, or "".
-        trusted_root: absolute path of the declared trusted root, or "".
         allow_unverified: the policy's `allow_unverified`.
         allow_yanked: the policy's `allow_yanked`.
 
@@ -76,8 +75,6 @@ def update_env(no_config, config, trusted_root, allow_unverified, allow_yanked):
         env["OCX_NO_CONFIG"] = "1"
     if config:
         env["OCX_CONFIG"] = config
-    if trusted_root:
-        env["OCX_SIGSTORE_TRUSTED_ROOT"] = trusted_root
     env["OCX_NO_VERIFY"] = "1" if allow_unverified else "0"
     env["OCX_ALLOW_YANKED"] = "1" if allow_yanked else "0"
     return env
@@ -182,7 +179,6 @@ def _ocx_update_repo_impl(rctx):
         else:
             path = str(rctx.path(files[name + ":index"]))
         config = files.get(name + ":config")
-        trusted_root = files.get(name + ":trusted_root")
         planned = update_args(d["kind"], path, d["identifier"], d["groups"], d["bindings"])
         if planned.error:
             fail("rules_ocx: '{}': {}".format(name, planned.error))
@@ -192,7 +188,6 @@ def _ocx_update_repo_impl(rctx):
             env = update_env(
                 d["no_config"],
                 str(rctx.path(config)) if config != None else "",
-                str(rctx.path(trusted_root)) if trusted_root != None else "",
                 d["allow_unverified"],
                 d["allow_yanked"],
             ),
@@ -215,7 +210,7 @@ only declarations `has_update_target` accepts.""",
             doc = "One `json.encode`d object per updatable declaration, with keys name, kind (`project` or `index`), identifier, no_config, allow_unverified, allow_yanked, groups, bindings.",
         ),
         "files": attr.string_keyed_label_dict(
-            doc = "Keys `<name>:toml` (project), `<name>:index`, `<name>:config`, `<name>:trusted_root`.",
+            doc = "Keys `<name>:toml` (project), `<name>:index`, and `<name>:config`.",
         ),
         "ocx": attr.label(
             mandatory = True,

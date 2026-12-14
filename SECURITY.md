@@ -35,10 +35,13 @@ Only the latest release is supported with security updates.
 - What a build verifies or accepts is decided by `MODULE.bazel` alone:
   `ocx.policy(allow_unverified, allow_yanked)` is written on every invocation
   and never read from the environment. Ambient variables can still weaken
-  transport or trust — `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES`,
-  `OCX_EXTRA_CA_CERTS`, and `OCX_SIGSTORE_TRUSTED_ROOT` unless the
-  `sigstore_trusted_root` attr is set; digest-pinned references (`@sha256:`; a
-  project's `ocx.lock` always pins) are the mitigation.
+  transport — `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and
+  `OCX_EXTRA_CA_CERTS`; digest-pinned references (`@sha256:`; a
+  project's `ocx.lock` always pins) are the mitigation. The Sigstore trusted
+  root of a verifying fetch comes from a `[sigstore."<fulcio host>"]` table of
+  the config tiers, so an ambient `OCX_CONFIG` or a user config can supply one.
+  `no_config = True` with a `config` carrying the table pins it; only a table
+  the system config locks outranks that.
 - Package integrity is enforced by OCX itself via OCI digests; `ocx.lock`
   pins per-platform sha256 digests keyed to the upstream registry host,
   making lockfiles portable across mirrors.
@@ -49,6 +52,7 @@ Only the latest release is supported with security updates.
   render, and companions are not modelled in it, so `OCX_PATCHES` and
   `OCX_PATCH_SNAPSHOT` change nothing in the vendored environment. Mirrors,
   registries and the trust policy do apply. `OCX_NO_CONFIG` alone prunes only
-  the *discovered* tiers; the `no_config = True` attr additionally blanks
+  the *discovered* tiers, and the system config keeps the sections it locks;
+  the `no_config = True` attr additionally blanks
   an ambient `OCX_CONFIG`, and pairs with
   `config` to pin exactly what the build reads.
