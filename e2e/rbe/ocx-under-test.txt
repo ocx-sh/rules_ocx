@@ -1,1 +1,1 @@
-ghcr.io/ocx-sh/dev/cli:0.6.8-pr784_20261202074834@sha256:f1107f46bfd1d44ad0aed558d0a2e54c6c6b3eeb0ee721d6b31a9e69b18e40c5
+ghcr.io/ocx-sh/ocx/cli:0.7.0-canary_20261214191621@sha256:86bfc0d21bf2d638b0ed99bcd8f050178f34566c15d33cfbb5ea1caec778a9cd

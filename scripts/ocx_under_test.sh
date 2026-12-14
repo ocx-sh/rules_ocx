@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The OCX Authors
 
-# Point the Bazel runs of this checkout at the ocx build named in e2e/rbe/ocx-under-test.txt: a dev package of the
-# ocx repository, pulled by digest with the ocx on PATH, signature-verified, SHA-256 taken from the pulled file.
+# Point the Bazel runs of this checkout at the ocx build named in e2e/rbe/ocx-under-test.txt: a canary build of
+# the ocx repository's main branch, pulled by digest with the ocx on PATH, signature-verified, SHA-256 taken from the
+# pulled file.
 # No pin file: no effect, the released ocx pin stays in force. Run by the `ci:*` and `deep:*` tasks and by the
 # `ocx-under-test` composite action, so the logic exists once.
 #
 # Effects: a marked block in .bazelrc.user of the root and of every examples/* and e2e/* module (each workspace rc imports it): `--lockfile_mode=off` and the pair
 # `--repo_env=OCX_INSTALL_BINARY[_SHA256]=...`, because the pair is not in the lockfile. Under GitHub Actions the
 # pair is also appended to $GITHUB_ENV for later steps (the rig tasks read OCX_INSTALL_BINARY).
-# The pin file is refused on the lane that writes the shared Bazel cache (a push to main), so a dev ocx never
+# The pin file is refused on the lane that writes the shared Bazel cache (a push to main), so a canary ocx never
 # lands in that cache.
 #
 # Environment: OCX (the ocx to pull with, default `ocx`), GITHUB_TOKEN and GITHUB_ACTOR (pull credentials when
-# the dev package is private), GITHUB_EVENT_NAME and GITHUB_REF (lane detection), OCX_UNDER_TEST_ROOT (the
+# the canary package is private), GITHUB_EVENT_NAME and GITHUB_REF (lane detection), OCX_UNDER_TEST_ROOT (the
 # checkout to read the pin from; the self-test sets it).
 #
 # `--guard`: only the lane check, no pull. The lint task runs it, so a pin left in place fails on the default
@@ -47,24 +48,23 @@ fi
 
 # `|| true`: a comment-only file must reach the format check below, not die on pipefail.
 identifier="$(grep -v '^[[:space:]]*\(#.*\)\?$' "$pin" | head -n 1 | tr -d '[:space:]' || true)"
-# Only the dev package of the ocx repository, addressed by digest.
-if [[ ! "$identifier" =~ ^ghcr\.io/ocx-sh/dev/cli(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]]; then
-  echo "::error::e2e/rbe/ocx-under-test.txt must hold ghcr.io/ocx-sh/dev/cli[:tag]@sha256:<hex>" >&2
+# Only the release package of the ocx repository (where its canary builds land), addressed by digest.
+if [[ ! "$identifier" =~ ^ghcr\.io/ocx-sh/ocx/cli(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]]; then
+  echo "::error::e2e/rbe/ocx-under-test.txt must hold ghcr.io/ocx-sh/ocx/cli[:tag]@sha256:<hex>" >&2
   exit 1
 fi
 
 scratch="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ocx-under-test.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
-# The dev build is signed by release.yml of the ocx repository on whichever branch was dispatched; the ref varies,
-# the workflow and the OIDC issuer do not. Trade-off: `refs/heads/.+` means anyone with push access to the ocx
-# repository can produce a build this step trusts.
+# A canary build is signed by release.yml of the ocx repository, dispatched on main: the identity names that
+# workflow at refs/heads/main exactly, issued by GitHub's OIDC provider.
 config="$scratch/ocx.toml"
 cat > "$config" <<'TOML'
 [[trust.policy]]
-scope = "ghcr.io/ocx-sh/dev/*"
+scope = "ghcr.io/ocx-sh/ocx/*"
 signers = [
-  { kind = "keyless", identity_regexp = "^https://github\\.com/ocx-sh/ocx/\\.github/workflows/release\\.yml@refs/heads/.+$", oidc_issuer = "https://token.actions.githubusercontent.com" },
+  { kind = "keyless", identity_regexp = "^https://github\\.com/ocx-sh/ocx/\\.github/workflows/release\\.yml@refs/heads/main$", oidc_issuer = "https://token.actions.githubusercontent.com" },
 ]
 TOML
 
@@ -75,7 +75,7 @@ else
   # ocx 0.6.5 answers a 401 on ghcr.io's referrers endpoint with an error instead of retrying with the anonymous
   # challenge, so the signature lookup fails on a public package. A pull-scoped bearer token from ghcr.io's token
   # service is the documented OCX_AUTH_<REGISTRY>_TOKEN form and reads it; it lives in this process only.
-  anon="$(curl -fsS --retry 3 'https://ghcr.io/token?scope=repository:ocx-sh/dev/cli:pull' | jq -er '.token' || true)"
+  anon="$(curl -fsS --retry 3 'https://ghcr.io/token?scope=repository:ocx-sh/ocx/cli:pull' | jq -er '.token' || true)"
   if [[ -z "$anon" ]]; then
     echo "::error::no anonymous pull token from ghcr.io and no GITHUB_TOKEN: the pull cannot be authenticated" >&2
     exit 1

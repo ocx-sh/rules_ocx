@@ -11,7 +11,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/ocx-under-test-test.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/pinned/e2e/rbe" "$scratch/clean/e2e/rbe"
-echo "ghcr.io/ocx-sh/dev/cli:x@sha256:$(printf '0%.0s' {1..64})" > "$scratch/pinned/e2e/rbe/ocx-under-test.txt"
+echo "ghcr.io/ocx-sh/ocx/cli:x@sha256:$(printf '0%.0s' {1..64})" > "$scratch/pinned/e2e/rbe/ocx-under-test.txt"
 
 failures=0
 # guard <root> <event> <ref> <want exit> <want silent stdout+stderr: yes|no>
@@ -64,7 +64,7 @@ chmod +x "$scratch/stub-ocx"
 # planted <case> <memo binary: evil|good|none> <cache dir mode> <want pulls>
 planted() {
   local c="$scratch/$1" id bin kept want_bin memo_dir="$scratch/$1/home/.cache/rules_ocx" pulls=0
-  id="ghcr.io/ocx-sh/dev/cli:x@sha256:$(printf '1%.0s' {1..64})"
+  id="ghcr.io/ocx-sh/ocx/cli:x@sha256:$(printf '1%.0s' {1..64})"
   mkdir -p "$c/tmp" "$c/work/e2e/rbe" "$c/ocxhome/pkg/content" "$c/evil" "$memo_dir"
   chmod "$3" "$memo_dir"
   echo "$id" > "$c/work/e2e/rbe/ocx-under-test.txt"

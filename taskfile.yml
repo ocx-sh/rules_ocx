@@ -360,7 +360,7 @@ tasks:
       # bump_ocx.py's supply-chain guards: setup.ocx.sh must not be able to
       # choose our pin, move it backwards, or rewrite a committed sha256.
       - python3 scripts/bump_ocx_test.py
-      # A dev-ocx pin must not outlive its pull request: red on the default branch and in a merge group,
+      # A canary-ocx pin must not outlive its pull request: red on the default branch and in a merge group,
       # silent on a pull request (e2e/rbe/ocx-under-test.txt).
       - bash scripts/ocx_under_test.sh --guard
       - bash scripts/ocx_under_test_test.sh
