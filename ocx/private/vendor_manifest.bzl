@@ -133,10 +133,12 @@ _PLATFORM = {
     "os.features?": "strings",
 }
 
-_VENDOR = {"link_mode": "dict", "packages": "list", "launchers": "list"}
+_VENDOR = {"link_modes": "dict", "packages": "list", "launchers": "list"}
 _LINK_MODES = {"symlink": "string", "hardlink": "string"}
 _VENDOR_PACKAGE = {
     "identifier": "string",
+    "pinned_identifier": "string",
+    "digest": "string",
     "package_dir": "string",
     "content_dir": "string",
     "entrypoints_dir?": "string",
@@ -276,26 +278,26 @@ def _parse_vendor_package(raw, windows):
         return struct(package = None, error = err)
     symlinks = []
     for entry in raw["symlinks"]:
-        err = _fields_error(entry, {"path": "string", "target": "string"}, what + " symlink")
+        err = _fields_error(entry, {"path": "string", "link_target": "string"}, what + " symlink")
         err = err or _path_error(entry["path"], what + " symlink", windows, content_dir)
-        err = err or _target_error(entry["path"], entry["target"], content_dir, windows)
+        err = err or _target_error(entry["path"], entry["link_target"], content_dir, windows)
         if err:
             return struct(package = None, error = err)
-        symlinks.append(struct(path = entry["path"], target = entry["target"]))
+        symlinks.append(struct(path = entry["path"], target = entry["link_target"]))
     if windows and symlinks:
         return struct(package = None, error = ("{} lists the symlink '{}' on a Windows platform: Bazel declares " +
                                                "no symlinks on Windows; drop the platform or the package").format(what, symlinks[0].path))
     hardlinks = []
     for entry in raw["hardlinks"]:
-        err = _fields_error(entry, {"paths": "strings"}, what + " hardlink group")
-        if not err and len(entry["paths"]) < 2:
+        err = _fields_error(entry, {"files": "strings"}, what + " hardlink group")
+        if not err and len(entry["files"]) < 2:
             err = what + " hardlink group: fewer than two paths"
         if not err:
-            for path in entry["paths"]:
+            for path in entry["files"]:
                 err = err or _path_error(path, what + " hardlink", windows, content_dir)
         if err:
             return struct(package = None, error = err)
-        hardlinks.append(struct(paths = entry["paths"]))
+        hardlinks.append(struct(paths = entry["files"]))
     err = _links_conflicts(symlinks, hardlinks) or _chain_error(symlinks, content_dir)
     if err:
         return struct(package = None, error = what + ": " + err)
@@ -312,7 +314,7 @@ def _parse_vendor(raw, windows):
     """Returns struct(vendor, error) for the `vendor` object."""
     err = _fields_error(raw, _VENDOR, "vendor")
     if not err:
-        err = _fields_error(raw["link_mode"], _LINK_MODES, "vendor.link_mode")
+        err = _fields_error(raw["link_modes"], _LINK_MODES, "vendor.link_modes")
     if err:
         return struct(vendor = None, error = err)
     packages = []
@@ -335,14 +337,14 @@ def _parse_vendor(raw, windows):
         names[entry["name"]] = True
         launchers.append(struct(name = entry["name"], launcher_path = entry["launcher_path"], record_path = entry["record_path"]))
     return struct(vendor = struct(
-        link_mode = struct(symlink = raw["link_mode"]["symlink"], hardlink = raw["link_mode"]["hardlink"]),
+        link_modes = struct(symlink = raw["link_modes"]["symlink"], hardlink = raw["link_modes"]["hardlink"]),
         packages = packages,
         launchers = launchers,
     ), error = "")
 
 def _parse_root(raw, windows):
     """Returns struct(digest, index_digest, rows, error) for one `packages[]` row."""
-    err = _fields_error(raw, {"pinned_digest": "string", "resolution": "dict", "closure": "dict"}, "package")
+    err = _fields_error(raw, {"identifier": "string", "pinned_identifier": "string", "digest": "string", "resolution": "dict", "closure": "dict"}, "package")
     err = err or _fields_error(raw.get("resolution"), {"chain": "list"}, "package resolution")
     err = err or _fields_error(raw.get("closure"), {"surface": "dict"}, "package closure")
     err = err or _fields_error(raw.get("closure", {}).get("surface"), {"interface": "dict"}, "package closure surface")
@@ -355,7 +357,7 @@ def _parse_root(raw, windows):
         err = _fields_error(blob, {"digest": "string", "role": "string"}, "resolution chain entry")
         if err:
             return struct(digest = "", index_digest = None, rows = [], error = err)
-        if blob["role"] == "index" and index_digest == None:
+        if blob["role"] == "image_index" and index_digest == None:
             index_digest = blob["digest"]
     rows = []
     for kind, field in [("binary", "binaries"), ("entrypoint", "entrypoints")]:
@@ -365,7 +367,7 @@ def _parse_root(raw, windows):
             if err:
                 return struct(digest = "", index_digest = None, rows = [], error = err)
             rows.append([entry["name"], kind])
-    return struct(digest = raw["pinned_digest"], index_digest = index_digest, rows = rows, error = "")
+    return struct(digest = raw["digest"], index_digest = index_digest, rows = rows, error = "")
 
 def parse_manifest(text, manifest_only = False):
     """Parses and validates the text of a vendor manifest, schema_version 1 (pure).
@@ -384,13 +386,13 @@ def parse_manifest(text, manifest_only = False):
         - `platform` is the rules_ocx platform key rendered from the root
           `platform` object (`architecture`, `os`, `variant`, `os.features`) by
           one helper; the caller compares it with the requested `-p`.
-        - `roots` is the list of `packages[].pinned_digest` strings.
+        - `roots` is the list of `packages[].digest` strings.
         - `index_digest` is the `digest` of the first root's `resolution.chain`
-          entry with `role == "index"`, None when it has none.
+          entry with `role == "image_index"`, None when it has none.
         - `rows` is the list of `[name, kind]` pairs (kind `binary` or
           `entrypoint`) read from `closure.surface.interface.binaries` and
           `closure.surface.interface.entrypoints` of every root.
-        - `vendor` is struct(link_mode, packages, launchers) of the `vendor`
+        - `vendor` is struct(link_modes, packages, launchers) of the `vendor`
           object (`packages[]` with `package_dir`, `content_dir`,
           `entrypoints_dir`, `symlinks`, `hardlinks`), None in a manifest-only run.
     """

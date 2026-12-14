@@ -24,7 +24,7 @@ def _with_links(links, platform = None):
     """Error of the example with `links` ([(path under content_dir, target)]) added as symlinks."""
 
     def mutate(raw):
-        _vendor_package(raw)["symlinks"] += [{"path": _CONTENT + path, "target": target} for path, target in links]
+        _vendor_package(raw)["symlinks"] += [{"path": _CONTENT + path, "link_target": target} for path, target in links]
         if platform:
             raw["platform"] = platform
 
@@ -41,7 +41,7 @@ def _example_test_impl(ctx):
     asserts.equals(env, None, m.index_digest, "the example's chain is empty")
     asserts.equals(env, [["cmake", "binary"], ["ctest", "binary"], ["cmake-gui", "entrypoint"]], m.rows)
     v = m.vendor
-    asserts.equals(env, struct(symlink = "keep", hardlink = "keep"), v.link_mode)
+    asserts.equals(env, struct(symlink = "keep", hardlink = "keep"), v.link_modes)
     asserts.equals(env, 1, len(v.packages))
     pkg = v.packages[0]
     asserts.equals(env, _PKG, pkg.package_dir)
@@ -72,7 +72,12 @@ def _shape_test_impl(ctx):
     asserts.true(env, parse_manifest("[]").error != "", "not an object")
     asserts.true(env, parse_manifest("{}").error != "", "no schema_version")
     asserts.true(env, parse_manifest(_mutated(lambda raw: raw.pop("platform"))).error != "", "missing platform")
-    asserts.true(env, parse_manifest(_mutated(lambda raw: raw["packages"][0].pop("pinned_digest"))).error != "", "root without a pinned digest")
+    for key in ["digest", "identifier", "pinned_identifier"]:
+        asserts.true(env, "missing field '{}'".format(key) in parse_manifest(_mutated(lambda raw: raw["packages"][0].pop(key))).error, "a manifest root without `{}` is refused".format(key))
+        asserts.true(env, "missing field '{}'".format(key) in parse_manifest(_mutated(lambda raw: _vendor_package(raw).pop(key))).error, "a manifest vendor package without `{}` is refused".format(key))
+    asserts.true(env, "missing field 'link_modes'" in parse_manifest(_mutated(lambda raw: raw["vendor"].pop("link_modes"))).error, "a manifest without `vendor.link_modes` is refused")
+    asserts.true(env, "missing field 'link_target'" in parse_manifest(_mutated(lambda raw: _vendor_package(raw)["symlinks"][0].pop("link_target"))).error, "a symlink without `link_target` is refused")
+    asserts.true(env, "missing field 'files'" in parse_manifest(_mutated(lambda raw: _vendor_package(raw)["hardlinks"][0].pop("files"))).error, "a hardlink group without `files` is refused")
     asserts.true(env, parse_manifest(_mutated(lambda raw: raw["packages"][0].pop("closure"))).error != "", "root without a closure")
     asserts.true(env, parse_manifest(_mutated(lambda raw: raw["vendor"].pop("launchers"))).error != "", "vendor without launchers")
     asserts.true(env, parse_manifest(_mutated(lambda raw: _vendor_package(raw).pop("symlinks"))).error != "", "vendor package without symlinks")
@@ -85,12 +90,12 @@ def _open_fields_test_impl(ctx):
     def mutate(raw):
         raw["future_field"] = {"anything": 1}
         raw["packages"][0]["extra"] = True
-        raw["vendor"]["link_mode"]["symlink"] = "a-mode-from-the-future"
+        raw["vendor"]["link_modes"]["symlink"] = "a-mode-from-the-future"
         raw["vendor"]["launchers"][0]["extra"] = 1
 
     result = parse_manifest(_mutated(mutate))
     asserts.equals(env, "", result.error)
-    asserts.equals(env, "a-mode-from-the-future", result.manifest.vendor.link_mode.symlink)
+    asserts.equals(env, "a-mode-from-the-future", result.manifest.vendor.link_modes.symlink)
     return unittest.end(env)
 
 def _platform_test_impl(ctx):
@@ -120,12 +125,12 @@ def _platform_test_impl(ctx):
 def _roots_and_rows_test_impl(ctx):
     env = unittest.begin(ctx)
     m = parse_manifest(MANIFEST_ONLY, manifest_only = True).manifest
-    asserts.equals(env, "sha256:aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11", m.index_digest, "the index-role chain entry, not the manifest one")
+    asserts.equals(env, "sha256:aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11", m.index_digest, "the image_index chain entry, not the manifest or config one")
     asserts.equals(env, [_DIGEST], m.roots)
 
     def two_roots(raw):
         second = json.decode(json.encode(raw["packages"][0]))
-        second["pinned_digest"] = "sha256:" + "ab" * 32
+        second["digest"] = "sha256:" + "ab" * 32
         second["resolution"]["chain"] = []
         second["closure"]["surface"]["interface"].update({"binaries": [{"name": "ninja", "package": "x"}], "entrypoints": []})
         raw["packages"].append(second)
@@ -141,7 +146,7 @@ def _roots_and_rows_test_impl(ctx):
     asserts.true(env, entry_point.startswith("entry point name 'BUILD'"), entry_point)
     tool = parse_manifest(_mutated(lambda raw: raw["packages"][0]["closure"]["surface"]["interface"].update({"binaries": [{"name": "BUILD", "package": "x"}]}))).error
     asserts.true(env, tool.startswith("tool name 'BUILD'"), tool)
-    asserts.true(env, parse_manifest(_mutated(lambda raw: raw["packages"][0]["resolution"]["chain"].append({"role": "index"}))).error != "", "a chain entry without a digest")
+    asserts.true(env, parse_manifest(_mutated(lambda raw: raw["packages"][0]["resolution"]["chain"].append({"role": "image_index"}))).error != "", "a chain entry without a digest")
     return unittest.end(env)
 
 def _manifest_only_test_impl(ctx):
@@ -199,13 +204,13 @@ def _windows_test_impl(ctx):
     asserts.equals(env, "", parse_manifest(EXAMPLE).error, "linux keeps its symlinks")
 
     def file(path):
-        return check(lambda raw: _vendor_package(raw).update({"symlinks": [], "hardlinks": [{"paths": [_CONTENT + path, _CONTENT + "x"]}]}))
+        return check(lambda raw: _vendor_package(raw).update({"symlinks": [], "hardlinks": [{"files": [_CONTENT + path, _CONTENT + "x"]}]}))
 
     asserts.true(env, file("a/CON.txt") != "", "device name")
     asserts.true(env, file("a/CON .txt") != "", "device name with a space before the extension")
     asserts.true(env, file("a/b.") != "", "trailing dot")
     asserts.equals(env, "", file("a/b"), "control")
-    asserts.equals(env, "", parse_manifest(_mutated(lambda raw: _vendor_package(raw).update({"symlinks": [], "hardlinks": [{"paths": [_CONTENT + "a/CON.txt", _CONTENT + "x"]}]}))).error, "linux keeps device names")
+    asserts.equals(env, "", parse_manifest(_mutated(lambda raw: _vendor_package(raw).update({"symlinks": [], "hardlinks": [{"files": [_CONTENT + "a/CON.txt", _CONTENT + "x"]}]}))).error, "linux keeps device names")
     return unittest.end(env)
 
 def _conflicts_test_impl(ctx):
@@ -230,8 +235,8 @@ def _containment_test_impl(ctx):
     asserts.true(env, check(lambda raw: _vendor_package(raw).update({"content_dir": "p/else/c"})) != "", "content_dir outside package_dir, the other way")
     asserts.true(env, check(lambda raw: _vendor_package(raw).update({"entrypoints_dir": "p/else/e"})) != "", "entrypoints_dir outside package_dir")
     asserts.equals(env, "", check(lambda raw: _vendor_package(raw).pop("entrypoints_dir")), "entrypoints_dir is optional")
-    asserts.true(env, check(lambda raw: _vendor_package(raw)["hardlinks"][0].update({"paths": ["p/else/a", "p/else/b"]})) != "", "hard-link paths outside content_dir")
-    asserts.true(env, check(lambda raw: _vendor_package(raw)["hardlinks"][0].update({"paths": [_CONTENT + "a"]})) != "", "a hard-link group of one")
+    asserts.true(env, check(lambda raw: _vendor_package(raw)["hardlinks"][0].update({"files": ["p/else/a", "p/else/b"]})) != "", "hard-link paths outside content_dir")
+    asserts.true(env, check(lambda raw: _vendor_package(raw)["hardlinks"][0].update({"files": [_CONTENT + "a"]})) != "", "a hard-link group of one")
 
     # No fixed prefix: every path moves under another top-level name, the relations hold.
     asserts.equals(env, "", parse_manifest(EXAMPLE.replace('"p/', '"v/')).error, "a package directory under another top-level name parses")

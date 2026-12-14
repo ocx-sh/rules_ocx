@@ -82,7 +82,7 @@ def _reserved_link_test_impl(ctx):
     # A declared link named like a Bazel marker is a rule output, never a source: it
     # cannot make its directory a package.
     def mutate(raw):
-        raw["vendor"]["packages"][0]["symlinks"].append({"path": _PKG + "/bin/BUILD", "target": "cmake"})
+        raw["vendor"]["packages"][0]["symlinks"].append({"path": _PKG + "/bin/BUILD", "link_target": "cmake"})
 
     parsed = parse_manifest(json.encode(_mutate_example(mutate)))
     asserts.equals(env, "", parsed.error)

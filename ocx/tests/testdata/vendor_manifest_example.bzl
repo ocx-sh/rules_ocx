@@ -14,9 +14,9 @@ EXAMPLE = """{
   "packages": [
     {
       "name": "cmake",
-      "identifier": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
+      "identifier": "ocx.sh/kitware/cmake:3.31.6",
       "pinned_identifier": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
-      "pinned_digest": "sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
+      "digest": "sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
       "platform": {
         "architecture": "amd64",
         "os": "linux"
@@ -32,7 +32,7 @@ EXAMPLE = """{
         }
       ],
       "resolution": {
-        "pinned": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
+        "pinned_identifier": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
         "chain": []
       },
       "closure": {
@@ -103,25 +103,27 @@ EXAMPLE = """{
     }
   ],
   "vendor": {
-    "link_mode": {
+    "link_modes": {
       "symlink": "keep",
       "hardlink": "keep"
     },
     "packages": [
       {
-        "identifier": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
+        "identifier": "ocx.sh/kitware/cmake:3.31.6",
+        "pinned_identifier": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
+        "digest": "sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
         "package_dir": "p/1f2e3d4c5b6a7988",
         "content_dir": "p/1f2e3d4c5b6a7988/c",
         "entrypoints_dir": "p/1f2e3d4c5b6a7988/e",
         "symlinks": [
           {
             "path": "p/1f2e3d4c5b6a7988/c/bin/cmake3",
-            "target": "cmake"
+            "link_target": "cmake"
           }
         ],
         "hardlinks": [
           {
-            "paths": [
+            "files": [
               "p/1f2e3d4c5b6a7988/c/bin/cmake",
               "p/1f2e3d4c5b6a7988/c/bin/ctest"
             ]

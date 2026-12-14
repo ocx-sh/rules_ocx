@@ -14,9 +14,9 @@ MANIFEST_ONLY = """{
   "packages": [
     {
       "name": "cmake",
-      "identifier": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
+      "identifier": "ocx.sh/kitware/cmake:3.31.6",
       "pinned_identifier": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
-      "pinned_digest": "sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
+      "digest": "sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
       "platform": {
         "architecture": "amd64",
         "os": "linux"
@@ -32,11 +32,11 @@ MANIFEST_ONLY = """{
         }
       ],
       "resolution": {
-        "pinned": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
+        "pinned_identifier": "ocx.sh/kitware/cmake:3.31.6@sha256:1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988",
         "chain": [
           {
             "digest": "sha256:aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11",
-            "role": "index",
+            "role": "image_index",
             "media_type": "application/vnd.oci.image.index.v1+json",
             "size": 412
           },
@@ -45,6 +45,12 @@ MANIFEST_ONLY = """{
             "role": "manifest",
             "media_type": "application/vnd.oci.image.manifest.v1+json",
             "size": 733
+          },
+          {
+            "digest": "sha256:bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22",
+            "role": "config",
+            "media_type": "application/vnd.oci.image.config.v1+json",
+            "size": 91
           }
         ]
       },
