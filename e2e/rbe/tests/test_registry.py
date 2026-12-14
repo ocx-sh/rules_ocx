@@ -98,7 +98,7 @@ def test_manifest_keeps_author_env_syntax_for_the_launcher(workspace: Workspace)
     assert name == "envtpl"
     text = (c.external("envtpl_linux_amd64") / "manifest.json").read_text()
     # The launcher expanded both rows to the vendored package directory: the tool found the file at that path.
-    pkg = [p for p in json.loads(text)["vendor"]["packages"] if "/rig/envtpl:" in p["identifier"]]
+    pkg = [p for p in json.loads(text)["vendor"]["packages"] if "/rig/envtpl:" in p["pinned_identifier"]]
     assert len(pkg) == 1, pkg
     assert home.endswith(f"/rules_ocx++ocx+envtpl_linux_amd64/{pkg[0]['content_dir']}"), home
     assert conf == "conf=conf", conf

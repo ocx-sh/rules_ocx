@@ -119,7 +119,7 @@ def test_tag_lock_vendors_the_platform_digest(lockrig) -> None:
     assert mine and all(f"-p {P}" in c and "--remote" not in c for c in mine), set_calls(ws)
     manifest = json.loads((a.external(SET) / "manifest.json").read_text(encoding="utf-8"))
     assert (manifest["platform"]["os"], manifest["platform"]["architecture"]) == ("linux", "amd64")
-    assert [p["pinned_digest"] for p in manifest["packages"]] == [first[P]]
+    assert [p["digest"] for p in manifest["packages"]] == [first[P]]
     lockrig.push("1.0", "tool v2")
     b = ws.client("b")
     assert_ok(run_hub(b, H, lockfile="error"), "client b, tag moved: the root-digest check still passes")
@@ -131,14 +131,14 @@ def test_platform_outside_the_index_is_refused(lockrig) -> None:
     lockrig.push("1.0", "tool v1")
     ws = lockrig.workspace(pkg_decl(H, lockrig.ident("1.0"), platforms=(P, arm)), {H: [P, arm]})
     res = hub_query(ws.client("a"), H)
-    # `ocx package vendor -p` for a platform without a build exits 79, as install and pull do. Its own stderr says
-    # "package not found" and does not name the platform; the failure text names it in its first line and in the argv.
+    # `ocx package vendor -p` for a platform without a build exits 79, as install and pull do. Its own stderr names the
+    # platform and lists the offered ones; the failure text names it in its first line and in the argv.
     assert res.rc != 0 and "(exit 79)" in res.out, res.out[-2000:]
     head, _, rest = res.out.partition("(exit 79): ocx ")
     assert f"for '{arm}' failed" in head.splitlines()[-1], res.out[-2000:]
     argv_line, _, after = rest.partition("\n")
     assert f"-p {arm}" in argv_line, argv_line
-    assert "package not found" in after.partition("\nhint:")[0], res.out[-2000:]
+    assert f"no build for {arm}; available platforms: " in after.partition("\nhint:")[0], res.out[-2000:]
     assert set_calls(ws) == [], "no set was fetched"
     calls = resolve_calls(ws)
     assert len(calls) == 2, "the first platform resolves, the second is refused by ocx, and nothing follows: " + repr(calls)

@@ -129,9 +129,7 @@ class Seeder:
             "-i", f"{self.registry}/{repo}:{tag}", str(bundle),
         )  # fmt: skip
         report = json.loads(out)
-        digests = report.get("platform_digests") or (
-            {platform: report["manifest_digest"]} if "manifest_digest" in report else None
-        )
+        digests = report.get("platform_digests")
         if not digests:
             raise SystemExit(f"push of {repo}:{tag} reported no digest: {out.strip()}")
         self.digests.setdefault(repo, {}).setdefault(tag, {}).update(digests)

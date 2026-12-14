@@ -303,11 +303,11 @@ if "--manifest-only" in args:
     m = json.load(open(path))
     if fault == "two_roots":
         extra = json.loads(json.dumps(m["packages"][0]))
-        extra["pinned_digest"] = "sha256:" + "b" * 64
+        extra["digest"] = "sha256:" + "b" * 64
         m["packages"].append(extra)
     elif fault == "index_digest":  # one image index per platform: the tag "moved" between two platforms
         for blob in m["packages"][0]["resolution"]["chain"]:
-            if blob["role"] == "index":
+            if blob["role"] == "image_index":
                 blob["digest"] = "sha256:" + hashlib.sha256(platform.encode()).hexdigest()
     json.dump(m, open(path, "w"))
 """

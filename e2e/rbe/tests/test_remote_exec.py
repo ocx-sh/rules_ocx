@@ -98,7 +98,7 @@ def _manifest_links(m: dict) -> dict[str, str]:
     out = {}
     for pkg in m["vendor"]["packages"]:
         for link in pkg["symlinks"]:
-            out[link["path"]] = link["target"]
+            out[link["path"]] = link["link_target"]
     return out
 
 
