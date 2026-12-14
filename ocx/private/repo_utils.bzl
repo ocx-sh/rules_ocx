@@ -115,8 +115,8 @@ CONFIG_TAIL = ("; if the error above names a setting instead, ocx refused it —
                "[registries.\"<ns>\"].trusted_hosts), or a config.toml / ocx.toml value")
 
 SYSEXIT_HINTS = {
-    64: ("usage error — rules_ocx needs an ocx that has `ocx vendor` (" + MIN_OCX_VERSION +
-         " or newer); pin one with ocx.download(version = '…') in MODULE.bazel, or upgrade rules_ocx"),
+    64: ("usage error — rules_ocx needs ocx " + MIN_OCX_VERSION +
+         " or newer; pin one with ocx.download(version = '…') in MODULE.bazel, or upgrade rules_ocx"),
     # Tier-neutral: the package tier has no lockfile, so a malformed reference
     # or digest is named first and 'ocx lock' offered as the project-tier case.
     # A package layer refused at extraction (a path escaping its root, a

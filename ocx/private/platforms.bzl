@@ -87,8 +87,8 @@ def host_info(os_name, arch):
 
     Returns:
         struct with fields:
-          triples: cargo-dist target triples of the ocx release artifact, most
-            preferred first (Windows: gnullvm where a release ships one, then msvc).
+          triple: cargo-dist target triple of the ocx release artifact
+            (Windows: gnullvm, the only Windows archive).
           ocx_platform: ocx "os/arch" key for `-p` / ocx.lock.
           is_windows: bool.
           exe_ext: "" or ".exe".
@@ -100,21 +100,21 @@ def host_info(os_name, arch):
     ocx_arch = "amd64" if cpu == "x86_64" else "arm64"
     if os_name.startswith("linux"):
         return struct(
-            triples = [cpu + "-unknown-linux-musl"],
+            triple = cpu + "-unknown-linux-musl",
             ocx_platform = "linux/" + ocx_arch,
             is_windows = False,
             exe_ext = "",
         )
     if os_name.startswith("mac") or "os x" in os_name:
         return struct(
-            triples = [cpu + "-apple-darwin"],
+            triple = cpu + "-apple-darwin",
             ocx_platform = "darwin/" + ocx_arch,
             is_windows = False,
             exe_ext = "",
         )
     if os_name.startswith("windows"):
         return struct(
-            triples = [cpu + "-pc-windows-gnullvm", cpu + "-pc-windows-msvc"],
+            triple = cpu + "-pc-windows-gnullvm",
             ocx_platform = "windows/" + ocx_arch,
             is_windows = True,
             exe_ext = ".exe",

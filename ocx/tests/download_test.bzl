@@ -108,7 +108,7 @@ def _local_binary_ctx(deleted, with_delete):
     env = {"OCX_INSTALL_BINARY": "/home/u/ocx", "OCX_INSTALL_BINARY_SHA256": _HASH}
     fields = {
         "download": lambda *_args, **_kwargs: None,
-        "execute": lambda *_args, **_kwargs: struct(return_code = 0, stdout = "0.6.8\n"),
+        "execute": lambda *_args, **_kwargs: struct(return_code = 0, stdout = "0.7.0\n"),
         "getenv": lambda name: env.get(name),
         "os": struct(name = "linux", arch = "amd64"),
         "path": lambda p: "/work/" + p,
@@ -120,10 +120,10 @@ def _local_binary_ctx(deleted, with_delete):
 def _local_binary_scratch_home_test_impl(ctx):
     env = unittest.begin(ctx)
     deleted = []
-    path = fetch_ocx_binary(_local_binary_ctx(deleted, True), "0.6.8")
+    path = fetch_ocx_binary(_local_binary_ctx(deleted, True), "0.7.0")
     asserts.equals(env, "/work/local/ocx", path)
     asserts.equals(env, ["/work/local_version_home"], deleted, "the scratch OCX_HOME is deleted after the run")
-    asserts.equals(env, "/work/local/ocx", fetch_ocx_binary(_local_binary_ctx([], False), "0.6.8"), "a module_ctx has no delete")
+    asserts.equals(env, "/work/local/ocx", fetch_ocx_binary(_local_binary_ctx([], False), "0.7.0"), "a module_ctx has no delete")
     return unittest.end(env)
 
 local_binary_scratch_home_test = unittest.make(_local_binary_scratch_home_test_impl)

@@ -142,8 +142,7 @@ ignored, and the binary's `ocx version` must still meet the floor below
 (a pre-release of the floor version passes). Pass them with `--repo_env` and add `--lockfile_mode=off` (the pair
 is not part of the lockfile).
 
-`version` must be 0.6.8 or newer: that is the first ocx release with `ocx vendor`
-and manifest schema version 1, the manifest this ruleset reads.
+`version` must be 0.7.0 or newer.
 
 **ATTRIBUTES**
 
@@ -153,7 +152,7 @@ and manifest schema version 1, the manifest this ruleset reads.
 | <a id="ocx_download-name"></a>name |  A unique name for this repository.   | <a href="https://bazel.build/concepts/labels#target-names">Name</a> | required |  |
 | <a id="ocx_download-dist_manifest"></a>dist_manifest |  Release manifest snapshot (dist.json schema 1).   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `"@rules_ocx//dist:dist.json"`  |
 | <a id="ocx_download-triple"></a>triple |  Escape hatch: exact release target triple, e.g. 'x86_64-unknown-linux-gnu' to prefer the glibc build. Defaults to host detection (Linux maps to musl).   | String | optional |  `""`  |
-| <a id="ocx_download-version"></a>version |  Exact ocx version to download, e.g. '0.6.8'. Must be 0.6.8 or newer.   | String | required |  |
+| <a id="ocx_download-version"></a>version |  Exact ocx version to download, e.g. '0.7.0'. Must be 0.7.0 or newer.   | String | required |  |
 
 
 <a id="ocx_hub_repo"></a>

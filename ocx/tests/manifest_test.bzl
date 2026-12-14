@@ -35,14 +35,13 @@ _MANIFEST = {
 
 def _select_release_test_impl(ctx):
     env = unittest.begin(ctx)
-    row = select_release(_MANIFEST, "0.7.0", ["x86_64-unknown-linux-musl"])
+    row = select_release(_MANIFEST, "0.7.0", "x86_64-unknown-linux-musl")
     asserts.equals(env, "b" * 64, row["sha256"])
     asserts.equals(env, "v0.7.0", row["tag"])
     return unittest.end(env)
 
-_WIN_GNULLVM = "x86_64-pc-windows-gnullvm"
-_WIN_MSVC = "x86_64-pc-windows-msvc"
-_WIN_TARGETS = [_WIN_GNULLVM, _WIN_MSVC]
+_WIN_X86_64 = "x86_64-pc-windows-gnullvm"
+_WIN_AARCH64 = "aarch64-pc-windows-gnullvm"
 
 def _win_manifest(*targets):
     return {
@@ -53,19 +52,19 @@ def _win_manifest(*targets):
         ],
     }
 
-# Windows host candidates are [gnullvm, msvc]: first one with a row wins.
+# Windows ships one gnullvm archive per CPU: the row of the requested target wins.
 def _select_release_windows_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, _WIN_GNULLVM, select_release(_win_manifest(_WIN_GNULLVM), "1.0.0", _WIN_TARGETS)["target"])
-    asserts.equals(env, _WIN_MSVC, select_release(_win_manifest(_WIN_MSVC), "1.0.0", _WIN_TARGETS)["target"])
-    asserts.equals(env, _WIN_GNULLVM, select_release(_win_manifest(_WIN_MSVC, _WIN_GNULLVM), "1.0.0", _WIN_TARGETS)["target"])
+    manifest = _win_manifest(_WIN_AARCH64, _WIN_X86_64)
+    asserts.equals(env, _WIN_X86_64, select_release(manifest, "1.0.0", _WIN_X86_64)["target"])
+    asserts.equals(env, _WIN_AARCH64, select_release(manifest, "1.0.0", _WIN_AARCH64)["target"])
     return unittest.end(env)
 
 # Held in a constant: the traceback echoes the call site's source line.
 _NO_ROW_FRAGMENT = "not found in the dist manifest"
 
 def _select_release_none_subject_impl(_ctx):
-    select_release(_win_manifest("aarch64-apple-darwin"), "1.0.0", _WIN_TARGETS)
+    select_release(_win_manifest("aarch64-apple-darwin"), "1.0.0", _WIN_X86_64)
     return []
 
 _select_release_none_subject = rule(implementation = _select_release_none_subject_impl)
@@ -82,7 +81,7 @@ select_release_none_test = analysistest.make(
 
 def _artifact_url_test_impl(ctx):
     env = unittest.begin(ctx)
-    row = select_release(_MANIFEST, "0.7.1", ["x86_64-unknown-linux-musl"])
+    row = select_release(_MANIFEST, "0.7.1", "x86_64-unknown-linux-musl")
 
     # No mirror: manifest URL verbatim.
     asserts.equals(env, row["url"], artifact_url(row, None))
@@ -96,7 +95,7 @@ def _artifact_url_test_impl(ctx):
 
 def _archive_type_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, "zip", archive_type("ocx-x86_64-pc-windows-msvc.zip"))
+    asserts.equals(env, "zip", archive_type("ocx-x86_64-pc-windows-gnullvm.zip"))
     asserts.equals(env, "tar.gz", archive_type("ocx-x86_64-unknown-linux-musl.tar.gz"))
     return unittest.end(env)
 
@@ -129,7 +128,7 @@ def _min_version_error_test_impl(ctx):
 
     # Malformed versions get their own message, since the floor would
     # misdiagnose a spelling problem as an out-of-date pin.
-    for bad in ["v1.2.3", "", " 1.2.3", "1.2.", "-rc1", "x.y.z", "1", "2026-11-26"]:
+    for bad in ["v0.7.0", "", " 0.7.0", "0.7.", "-rc1", "x.y.z", "1", "2026-11-26"]:
         got = min_version_error(bad, floor)
         asserts.true(env, _MALFORMED_FRAGMENT in got, "%r must be refused as malformed, got: %r" % (bad, got))
 

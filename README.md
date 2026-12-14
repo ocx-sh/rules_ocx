@@ -14,8 +14,7 @@ the `manifest.json` that `ocx vendor` writes. The durable contracts are the
 ## Requirements
 
 - Bazel 9. The module declares `bazel_compatibility = [">=9.0.0"]`.
-- An `ocx` release that has `ocx vendor` and writes manifest schema version 1.
-  rules_ocx downloads a pinned `ocx` itself and runs `ocx vendor` for every set.
+- ocx 0.7.0 or newer. rules_ocx downloads a pinned `ocx` itself and runs `ocx vendor` for every set.
 - On Windows, long paths matter: see
   [Windows: path length](docs/guides/windows-path-length.md). A build needs no
   `--enable_runfiles`, because the launcher also reads the runfiles manifest.

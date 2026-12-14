@@ -41,10 +41,9 @@ _download = tag_class(
         ),
         "version": attr.string(
             doc = "Exact ocx version (default: the version pinned with this rules_ocx " +
-                  "release; until a release with `ocx vendor` is listed, the default is below " +
-                  "the floor and the download fails with a message saying so). Must be " + MIN_OCX_VERSION + " or newer, the first ocx release with " +
-                  "`ocx vendor` and manifest schema version 1. The floor is checked " +
-                  "before any download.",
+                  "release; until an ocx release at or above the floor is listed, the default is " +
+                  "below it and the download fails with a message saying so). Must be " +
+                  MIN_OCX_VERSION + " or newer. The floor is checked before any download.",
         ),
     },
 )
@@ -378,7 +377,7 @@ def _ocx_impl(module_ctx):
                         binary.append(fetch_ocx_binary(module_ctx, version, triple, dist_manifest))
                     resolved = _resolve(module_ctx, binary[0], host, policy, tier, kind, tag, lock_text)
                     if kind == "tag":
-                        # Step 8: every platform must come from one image index; retry the whole declaration once.
+                        # Every platform must come from one image index; retry the whole declaration once.
                         if same_index_check(tag.name, resolved.manifests):
                             resolved = _resolve(module_ctx, binary[0], host, policy, tier, kind, tag, lock_text, "/retry")
                         err = same_index_check(tag.name, resolved.manifests)

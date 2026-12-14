@@ -113,7 +113,7 @@ def fetch_ocx_binary(ctx, version, triple = "", dist_manifest = None):
             err += NO_SUPPORTED_RELEASE_NOTE
         fail(err)
 
-    triples = [triple] if triple else host.triples
+    triple = triple or host.triple
 
     dist_url = ctx.getenv("OCX_INSTALL_DIST_URL")
     if dist_url:
@@ -124,7 +124,7 @@ def fetch_ocx_binary(ctx, version, triple = "", dist_manifest = None):
 
     if not manifest.get("releases"):
         fail("rules_ocx: ocx {} is not available.".format(version) + NO_SUPPORTED_RELEASE_NOTE)
-    row = select_release(manifest, version, triples)
+    row = select_release(manifest, version, triple)
     url = artifact_url(row, ctx.getenv("OCX_INSTALL_MIRROR_URL"))
     ctx.download_and_extract(url, output = "extracted", sha256 = row["sha256"], type = archive_type(row["filename"]))
 
@@ -172,8 +172,7 @@ ignored, and the binary's `ocx version` must still meet the floor below
 (a pre-release of the floor version passes). Pass them with `--repo_env` and add `--lockfile_mode=off` (the pair
 is not part of the lockfile).
 
-`version` must be {} or newer: that is the first ocx release with `ocx vendor`
-and manifest schema version 1, the manifest this ruleset reads.""".format(MIN_OCX_VERSION),
+`version` must be {} or newer.""".format(MIN_OCX_VERSION),
     attrs = {
         "dist_manifest": attr.label(
             default = "//dist:dist.json",

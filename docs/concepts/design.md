@@ -72,7 +72,7 @@ Inputs are content-addressed, so a tool pinned by digest gives the same action k
 `ocx` runs only when Bazel fetches a repository: once per listed platform of a tag, and only when its fact is missing, to compute that fact, and once per set repository to vendor it.
 No action runs `ocx`, and a build with the repositories already fetched needs neither the binary nor the network.
 The extension downloads the `ocx` release it needs, pinned in the module and checked against its sha256.
-That release must have `ocx vendor` and write manifest schema version 1.
+That release must be ocx 0.7.0 or newer.
 
 ## Related pages
 

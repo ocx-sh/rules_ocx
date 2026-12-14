@@ -12,28 +12,25 @@ visibility(["//ocx", "//ocx/tests"])
 
 _HEX_DIGITS = "0123456789abcdef"
 
-def select_release(manifest, version, targets):
-    """Finds the manifest row for an exact version and the first available target triple.
+def select_release(manifest, version, target):
+    """Finds the manifest row for an exact version and target triple.
 
     Args:
         manifest: decoded dist.json object.
         version: exact ocx version, e.g. "0.7.1".
-        targets: cargo-dist target triples in preference order, e.g.
-            ["x86_64-pc-windows-gnullvm", "x86_64-pc-windows-msvc"]; the first
-            with a row for `version` wins.
+        target: cargo-dist target triple, e.g. "x86_64-pc-windows-gnullvm".
 
     Returns:
-        The matching release row (dict); its "target" is the triple selected.
+        The matching release row (dict).
     """
     if manifest.get("schema") != 1:
         fail("rules_ocx: unsupported dist.json schema '{}'".format(manifest.get("schema")))
-    for target in targets:
-        for row in manifest["releases"]:
-            if row["version"] == version and row["target"] == target:
-                return row
+    for row in manifest["releases"]:
+        if row["version"] == version and row["target"] == target:
+            return row
     fail(("rules_ocx: ocx {} for {} not found in the dist manifest — " +
           "point OCX_INSTALL_DIST_URL at a manifest that lists it, " +
-          "or set OCX_INSTALL_BINARY to a local build").format(version, " or ".join(targets)))
+          "or set OCX_INSTALL_BINARY to a local build").format(version, target))
 
 def archive_type(filename):
     """Maps a release filename to the explicit download_and_extract type.
