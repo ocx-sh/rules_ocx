@@ -29,6 +29,7 @@ Pass both with `--repo_env` and add `--lockfile_mode=off`, because the pair is n
 Together with the mirror and transport variables above, this is the whole forwarded set.
 
 `OCX_CONFIG` and `OCX_SIGSTORE_TRUSTED_ROOT` must be absolute paths.
+`OCX_CONFIG` is a list separated like `PATH` (`:` on Unix, `;` on Windows), and every entry must be absolute and is watched.
 A relative value is refused, because a repository rule runs from Bazel's own working directory and cannot watch it.
 `file://` is accepted only on `OCX_SIGSTORE_TRUSTED_ROOT`, and the path behind the prefix must be absolute.
 
@@ -39,7 +40,7 @@ A relative value is refused, because a repository rule runs from Bazel's own wor
 | Variable | Why |
 | --- | --- |
 | `OCX_NO_VERIFY`, `OCX_ALLOW_YANKED` | Written on every call. Use [`ocx.policy`](../concepts/trust-and-config.md) to change them. |
-| `OCX_PROJECT`, `OCX_GLOBAL` | Project context comes from the explicit `--project` flag. |
+| `OCX_PROJECT` | Project context comes from the explicit `--project` flag. |
 | `OCX_QUIET` | `--quiet` would suppress the JSON reports the rules parse. |
 | `OCX_NO_PROJECT` | Fixed, so a fetch cannot walk directories from Bazel's working directory. |
 | `OCX_NO_CONFIG_REFRESH` | Fixed on, because the managed-config refresh needs a TTY. |

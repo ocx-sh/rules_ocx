@@ -137,7 +137,8 @@ The two path-valued ones (`OCX_CONFIG` and
 `OCX_SIGSTORE_TRUSTED_ROOT`) must be **absolute**. A repository rule runs from
 Bazel's own working directory, so a relative value names a different file than
 it does in your shell. Bazel cannot watch it. It is refused rather than
-forwarded unwatched.
+forwarded unwatched. `OCX_CONFIG` is a list separated like `PATH` (`:` on Unix,
+`;` on Windows); every entry must be absolute and is watched.
 
 `file://` on the trusted root is the one accepted spelling. It is forwarded
 verbatim and watched at the path behind the prefix, which must itself be
@@ -155,7 +156,7 @@ that signatures are checked against. `OCX_MIRRORS` and
 `OCX_INSECURE_REGISTRIES` redirect the transport. Set `sigstore_trusted_root`
 and pin digests (`ocx.lock`, or an `@sha256:` reference) to close both.
 
-`OCX_PROJECT`, `OCX_GLOBAL`, `OCX_QUIET`, `OCX_NO_PROJECT`
+`OCX_PROJECT`, `OCX_QUIET`, `OCX_NO_PROJECT`
 and `OCX_NO_CONFIG_REFRESH` are
 deliberately *not* passed through. Each carries a fixed value on every
 invocation. Project context comes from the explicit `--project` flag, and

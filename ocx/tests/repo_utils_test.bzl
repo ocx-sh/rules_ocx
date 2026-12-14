@@ -135,11 +135,9 @@ def _make_ocx_env_test_impl(ctx):
     asserts.equals(env, "/site/config.toml", ambient["OCX_CONFIG"])
     asserts.equals(env, "https://mirror.example", ambient["OCX_MIRRORS"])
 
-    # Knobs that break rather than steer an invocation. OCX_GLOBAL and
-    # OCX_QUIET are BooleanStrings with no empty spelling, so "0" and not ""
-    # — which ocx logs as an invalid boolean on every single invocation.
+    # Knobs that break rather than steer an invocation. OCX_PROJECT is a path
+    # whose empty value is unset; OCX_QUIET is a boolean pinned to "0".
     asserts.equals(env, "", ambient["OCX_PROJECT"])
-    asserts.equals(env, "0", ambient["OCX_GLOBAL"])
     asserts.equals(env, "0", ambient["OCX_QUIET"])
     asserts.equals(env, "1", ambient["OCX_NO_CONFIG_REFRESH"])
 
@@ -251,6 +249,20 @@ def _make_ocx_env_test_impl(ctx):
     )
     return unittest.end(env)
 
+def _config_path_list_test_impl(ctx):
+    """An ambient OCX_CONFIG is a path list: each entry is watched, none is the whole value."""
+    env = unittest.begin(ctx)
+    for host, value, entries in [
+        (host_info("linux", "amd64"), "/a/one.toml::/b/two.toml", ["/a/one.toml", "/b/two.toml"]),
+        (host_info("windows", "amd64"), "C:\\a\\one.toml;;D:\\b\\two.toml", ["C:\\a\\one.toml", "D:\\b\\two.toml"]),
+    ]:
+        listed = _env_ctx(env = {"OCX_CONFIG": value})
+        asserts.equals(env, value, make_ocx_env(listed, host).env["OCX_CONFIG"], "forwarded verbatim")
+        for entry in entries:
+            asserts.true(env, entry in listed.watched, entry + " was not watched")
+        asserts.false(env, value in listed.watched, "the whole list was handed to ctx.watch()")
+    return unittest.end(env)
+
 # W17/F5: the env vars AGENTS.md pins as forwarded to every ocx invocation —
 # the site and translucent rows of OCX_ENV_CLASSES, in table order. getenv()
 # is what registers them with Bazel, so dropping one silently stops a build
@@ -287,7 +299,7 @@ def _passthrough_env_test_impl(ctx):
         asserts.false(env, key in forwarded, key + " must never be read from the environment")
 
     # Resolved or pinned, never forwarded verbatim.
-    for key in ["OCX_HOME", "OCX_NO_CONFIG_REFRESH", "OCX_PROJECT", "OCX_GLOBAL", "OCX_QUIET", "OCX_NO_PROJECT"]:
+    for key in ["OCX_HOME", "OCX_NO_CONFIG_REFRESH", "OCX_PROJECT", "OCX_QUIET", "OCX_NO_PROJECT"]:
         asserts.false(env, key in forwarded, key + " is not a passthrough")
     return unittest.end(env)
 
@@ -342,6 +354,7 @@ _GUARD_CASES = {
     # a relative path to ocx, so the same refusal stands — and so does it on
     # that row when the path behind the prefix is itself relative.
     "relative_translucent_path": "must be an absolute path",
+    "relative_config_list_entry": "must be an absolute path",
     "file_url_wrong_row": "must be an absolute path",
     "file_url_relative": "must be an absolute path",
     "url_wrong_scheme": "must be an absolute path",
@@ -363,6 +376,11 @@ def _guard_impl(ctx):
     elif case == "relative_translucent_path":
         make_ocx_env(
             _env_ctx(env = {"OCX_HOME": "/home/u/.ocx", "OCX_CONFIG": "./site.toml"}),
+            host_info("linux", "amd64"),
+        )
+    elif case == "relative_config_list_entry":
+        make_ocx_env(
+            _env_ctx(env = {"OCX_HOME": "/home/u/.ocx", "OCX_CONFIG": "/a/one.toml:two.toml"}),
             host_info("linux", "amd64"),
         )
     elif case == "file_url_wrong_row":
@@ -579,6 +597,7 @@ def _sysexit_hints_test_impl(ctx):
 
 run_ocx_retry_test = unittest.make(_run_ocx_retry_test_impl)
 make_ocx_env_test = unittest.make(_make_ocx_env_test_impl)
+config_path_list_test = unittest.make(_config_path_list_test_impl)
 passthrough_env_test = unittest.make(_passthrough_env_test_impl)
 ambient_config_paths_test = unittest.make(_ambient_config_paths_test_impl)
 is_absolute_path_test = unittest.make(_is_absolute_path_test_impl)
@@ -605,6 +624,7 @@ def repo_utils_test_suite(name):
         name,
         run_ocx_retry_test,
         make_ocx_env_test,
+        config_path_list_test,
         passthrough_env_test,
         ambient_config_paths_test,
         is_absolute_path_test,

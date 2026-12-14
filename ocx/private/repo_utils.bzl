@@ -12,7 +12,7 @@ load(":versions.bzl", "MIN_OCX_VERSION")
 
 visibility(["//ocx", "//ocx/tests"])
 
-def _env(cls, attr = "", path = False, value = "", hermetic = False, file_url = False):
+def _env(cls, attr = "", path = False, value = "", hermetic = False, file_url = False, path_list = False):
     """One row of OCX_ENV_CLASSES.
 
     Args:
@@ -28,11 +28,14 @@ def _env(cls, attr = "", path = False, value = "", hermetic = False, file_url = 
             would otherwise survive.
         file_url: whether ocx parses this row's value as a file reference, so a
             `file://` spelling is a path to it — only a `path` row may set this.
+        path_list: whether the row holds a list of paths separated like `PATH`
+            (`:` on Unix, `;` on Windows), each entry checked and watched — only
+            a `path` row may set this.
 
     Returns:
-        struct(cls, attr, path, value, hermetic, file_url).
+        struct(cls, attr, path, value, hermetic, file_url, path_list).
     """
-    return struct(cls = cls, attr = attr, path = path, value = value, hermetic = hermetic, file_url = file_url)
+    return struct(cls = cls, attr = attr, path = path, value = value, hermetic = hermetic, file_url = file_url, path_list = path_list)
 
 # The classified env-var table (C-001): every OCX_* key any repository rule
 # here ever sets or forwards, one row each, in insertion order. make_ocx_env()
@@ -64,7 +67,7 @@ OCX_ENV_CLASSES = {
     "OCX_EXTRA_CA_CERTS": _env("site"),
     # translucent: ambient value forwarded, but a rule attr overrides it and
     # no_config blanks the hermetic ones.
-    "OCX_CONFIG": _env("translucent", attr = "config", path = True, hermetic = True),
+    "OCX_CONFIG": _env("translucent", attr = "config", path = True, hermetic = True, path_list = True),
     "OCX_SIGSTORE_TRUSTED_ROOT": _env("translucent", attr = "sigstore_trusted_root", path = True, file_url = True),
     "OCX_NO_CONFIG": _env("translucent", attr = "no_config"),
     # explicit: the build's weakening posture — never read from the ambient
@@ -72,14 +75,11 @@ OCX_ENV_CLASSES = {
     # silently weaken a build), only ever set from a resolved ocx.policy() tag.
     "OCX_NO_VERIFY": _env("explicit", attr = "allow_unverified"),
     "OCX_ALLOW_YANKED": _env("explicit", attr = "allow_yanked"),
-    # pinned: a fixed value on every invocation. --global refuses to combine
-    # with the explicit --project every call here passes, and --quiet
-    # suppresses the very JSON report the parse surface reads (empty stdout,
-    # exit 0). OCX_PROJECT is a path, and empty is its documented "unset"; the
-    # BooleanStrings have no empty spelling — "0"/"1" neutralize them without
-    # the "invalid boolean value" warning "" logs on every invocation.
+    # pinned: a fixed value on every invocation. --quiet suppresses the very
+    # JSON report the parse surface reads (empty stdout, exit 0). OCX_PROJECT
+    # is a path, and empty is its documented "unset"; a boolean spelled "0" or
+    # "1" shadows an ambient value with a spelling every boolean accepts.
     "OCX_PROJECT": _env("pinned", value = ""),
-    "OCX_GLOBAL": _env("pinned", value = "0"),
     "OCX_QUIET": _env("pinned", value = "0"),
     "OCX_NO_PROJECT": _env("pinned", value = "1"),
     "OCX_NO_CONFIG_REFRESH": _env("pinned", value = "1"),
@@ -222,14 +222,9 @@ def truthy(value):
     """Whether an ocx-style boolean string env value is true.
 
     Mirrors ocx's `BooleanString` set, case-insensitively; `None` (unset) is
-    false. An unrecognized value (neither the truthy set nor one of ocx's
-    falsy strings) is not an error on this path: `env::flag()` logs "has
-    invalid boolean value" and falls back to the flag's default, which is
-    false for every flag read here — the same warning the pinned rows of
-    OCX_ENV_CLASSES avoid by carrying "0" rather than "". Returning False
-    therefore matches what ocx itself does with the value, which still reaches
-    the real invocation. (`InvalidBooleanString` (exit 65) is the config-file path,
-    not the env one.)
+    false, as is an empty one. An unrecognized value is false here and is
+    refused by ocx itself with exit 78 (`invalid_env`) on the invocation that
+    carries it, so this path never decides the outcome.
 
     Args:
         value: string env value, or None.
@@ -546,12 +541,16 @@ def make_ocx_env(ctx, host):
             # spellings — a `file://x` whose remainder is relative is refused
             # like any other relative value, since ocx reads it as `x` from a
             # working directory that is not the caller's.
-            watched = env[key]
-            if row.file_url and watched.lower().startswith("file://"):
-                watched = watched[len("file://"):]
-            if not is_absolute_path(watched, host.is_windows):
-                fail(RELATIVE_ENV_PATH_MSG.format(key, env[key], row.attr))
-            ctx.watch(watched)
+            for entry in env[key].split(";" if host.is_windows else ":") if row.path_list else [env[key]]:
+                # An empty entry is skipped, as ocx skips it.
+                if not entry:
+                    continue
+                watched = entry
+                if row.file_url and watched.lower().startswith("file://"):
+                    watched = watched[len("file://"):]
+                if not is_absolute_path(watched, host.is_windows):
+                    fail(RELATIVE_ENV_PATH_MSG.format(key, entry, row.attr))
+                ctx.watch(watched)
 
     # The weakening pair, written last and unconditionally: these two rows are
     # never read from the environment, so this is the only thing that decides
