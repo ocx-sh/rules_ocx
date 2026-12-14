@@ -142,13 +142,16 @@ SYSEXIT_HINTS = {
          "it to the publisher); a signature or certificate chain that does not verify (report " +
          "it to the publisher)" + CA_FILE_TAIL),
     # A TLS certificate refusal, a registry or index error a rerun does not
-    # change, and a transparency log that cannot be reached are 69. A host that
-    # does not resolve and a dropped connection are 75.
+    # change, and a transparency log that refuses to serve its public key (a
+    # refused certificate or a 4xx answer) are 69. A host that does not
+    # resolve, a dropped connection and a transparency log that does not
+    # answer are 75.
     69: ("unavailable — a service answered in a way a rerun does not change: a registry or index " +
          "error that is not transient, a TLS certificate ocx refused (behind an intercepting " +
          "proxy, export OCX_EXTRA_CA_CERTS or set extra_ca_certs in config.toml), or the " +
-         "transparency log cannot be reached or will not serve its key (check network access " +
-         "to it, " + UNVERIFIED_ROUTE + "); check network, OCX_MIRRORS, and the index"),
+         "transparency log refuses to serve its public key (a refused certificate or a 4xx " +
+         "answer: check the log's URL and certificate, " + UNVERIFIED_ROUTE + "); check " +
+         "network, OCX_MIRRORS, and the index"),
     74: ("io error — a local read or write failed (disk full, or a denied filesystem " +
          "operation); check disk space and permissions on Bazel's output base, and that every " +
          "file the configuration names is readable: an OCX_EXTRA_CA_CERTS / extra_ca_certs " +

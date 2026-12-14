@@ -517,6 +517,7 @@ _HINT_CAUSES = [
     (69, "TLS certificate"),
     (69, "OCX_EXTRA_CA_CERTS"),
     (69, "transparency log"),
+    (69, "public key"),
     (74, "OCX_EXTRA_CA_CERTS"),
     (75, "did not resolve"),
     (75, "dropped connection"),

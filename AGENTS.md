@@ -145,10 +145,12 @@ package manager (https://ocx.sh, source at `../ocx`).
     link ocx refuses to vendor, a signature or certificate chain that does not
     verify, an extra CA file with no certificate.
   - 69 unavailable: a TLS certificate refusal, a registry or index error that
-    is not transient, the transparency log unreachable.
+    is not transient, a transparency log that refuses to serve its public key
+    (a refused certificate or a 4xx answer).
   - 74 io: a local read or write, or a file the configuration names.
   - 75 transient: a host that does not resolve, a dropped connection, 408 / 429
-    / 502 / 503 / 504, an incomplete download. The only retryable code
+    / 502 / 503 / 504, an incomplete download, a transparency log that does
+    not answer. The only retryable code
     (`error.retryable` is true for kind `temp_fail` alone); retried twice.
   - 77 permission: an OS refusal; a certificate identity, issuer or index
     publisher mismatch; an unsigned document where a signature is required.
