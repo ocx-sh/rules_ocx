@@ -139,12 +139,12 @@ tasks:
       - defer: { task: junit:collect, vars: { DIR: "{{.EXAMPLE}}", PREFIX: "example-{{base .EXAMPLE}}-{{.BAZEL_VERSION}}" } }
       - cd {{.EXAMPLE}} && ocx --project ../../ocx.toml exec -g test -- bazelisk test //... --verbose_test_summary
 
-  # Windows without `--enable_runfiles`, the consumer default the examples now keep: deep:examples runs
-  # examples/cross_platform:manifest_runfiles_test as is (V-L46). The gating run below uses an ASCII workspace and an
+  # Windows without `--enable_runfiles`, the consumer default the examples keep: deep:examples runs
+  # examples/cross_platform:manifest_runfiles_test as is. The gating run below uses an ASCII workspace and an
   # ASCII output root: it shows the launcher works through the runfiles manifest, the feature under test. Two probes
-  # then repeat it with a non-ASCII output root and a non-ASCII workspace (V-L47); they only print. The first CI run
-  # showed the Bazel client failing its own chdir into a non-ASCII workspace ("FATAL: changing directory into ...
-  # failed: (error: 3)") before any rule ran, so those limits are Bazel's, not this module's, and never gate.
+  # then repeat it with a non-ASCII output root and a non-ASCII workspace; they only print. The Bazel client fails its
+  # own chdir into a non-ASCII workspace ("FATAL: changing directory into ... failed: (error: 3)") before any rule
+  # runs, so those limits are Bazel's, not this module's, and never gate.
   deep:windows-runfiles:
     env:
       USE_BAZEL_VERSION: 9.x
@@ -184,8 +184,8 @@ tasks:
           probe "non-ASCII workspace" "$tmp/$u-ws" "$tmp/rules_ocx_rf_ws-bazel"
           exit "$rc"
 
-  # ADR 0003 § Test plan `windows-update-target`: the pre-configured `ocx` update target, in workspace copies under a
-  # path with a space. examples/project holds a project hub with its ocx.lock, examples/package a tag and a pinned hub.
+  # The pre-configured `ocx` update target (ADR 0003 § Test plan), in workspace copies under a path with a space.
+  # examples/project holds a project hub with its ocx.lock, examples/package a tag and a pinned hub.
   deep:windows-update-target:
     env:
       USE_BAZEL_VERSION: 9.x
@@ -215,7 +215,7 @@ tasks:
           fails=""
 
           cd "$base/package"
-          # A tag and a pinned hub have no update target; the tag's one command re-reads the tag and prints the W1 warning.
+          # A tag and a pinned hub have no update target; the tag's one command re-reads the tag and prints the warning that RULES_OCX_UPDATE is set.
           expect 7 "not declared in package" query @jq//:update
           expect 7 "not declared in package" query @jq_pinned//:update
           bz mod deps --lockfile_mode=update
@@ -394,7 +394,7 @@ tasks:
       - BAZEL=bazelisk ocx exec -g test -- bash e2e/install_binary/run.sh
 
   # A locally executed action gets no runfiles tree and no sandbox staging, so the launcher has only the runfiles
-  # manifest (V-L48); `bazel coverage` starts the same tools (V-L49). Linux leg of C-RO-27.
+  # manifest; `bazel coverage` starts the same tools.
   test:no-runfiles:
     desc: Vendored tools start without a runfiles tree and under bazel coverage (examples/cross_platform, Linux)
     dir: examples/cross_platform

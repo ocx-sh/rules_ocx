@@ -80,7 +80,7 @@ def _blob_cache_dir(ws: Workspace) -> str:
     return "blobs"
 
 
-@pytest.mark.parametrize("make", [_export_dir, _blob_cache_dir], ids=["v05-export", "v32-blob-cache"])
+@pytest.mark.parametrize("make", [_export_dir, _blob_cache_dir], ids=["export-dir", "blob-cache-dir"])
 def test_blob_dirs_with_network_blocked(workspace: Workspace, make) -> None:
     name = make(workspace)
     (workspace.path / "BUILD.bazel").write_text((workspace.path / "BUILD.bazel").read_text() + f'\nexports_files(["{name}"])\n')
@@ -91,8 +91,8 @@ def test_blob_dirs_with_network_blocked(workspace: Workspace, make) -> None:
     assert_ok(host.run("build", "--nobuild", "//:tool_run", lockfile="update"), "facts and modules on the host")
     control = offline(workspace.client("offline-control"), host, "//:tool_run")
     out = control.stdout + control.stderr
-    # run_ocx reports `failed (exit N)`: a registry miss, not a setup failure such as 127. The design names 69/81;
-    # the ocx under test exits 75 (temporary failure) when the registry has no route, so 75 counts too.
+    # run_ocx reports `failed (exit N)`: a registry miss, not a setup failure such as 127. A registry with no
+    # route is 75 (temporary failure); 69 (unavailable) and 81 (blocked by policy) are the other registry-miss exits.
     assert control.returncode != 0 and "bcr.bazel.build" not in out and re.search(r"\(exit (69|75|81)\)", out), _out(control)
     text = module.read_text()
     anchor = '    name = "tools",\n'

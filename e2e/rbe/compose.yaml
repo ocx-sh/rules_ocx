@@ -19,7 +19,7 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ${RIG_RUN_DIR:-./.run}/logs:/logs
-    # One upstream socket per proxied gRPC stream: a 100000-file upload ran out of the default 1024 descriptors.
+    # One upstream socket per proxied gRPC stream: a 100000-file upload exhausts the default 1024 descriptors.
     ulimits:
       nofile: {soft: 65536, hard: 65536}
     # nginx also closes each upstream connection after its stream: 100000 uploads in half a minute exhaust the 28000

@@ -397,7 +397,7 @@ def test_dependency_snapshot_has_no_update_target(lockrig) -> None:
     shutil.rmtree(ws_dir, ignore_errors=True)
     (ws_dir / "dep").mkdir(parents=True)
     (ws_dir / "MODULE.bazel").write_text(
-        'module(name = "e5_root")\nbazel_dep(name = "dep", version = "0.0.0")\nbazel_dep(name = "platforms", version = "1.0.0")\n'
+        'module(name = "index_root")\nbazel_dep(name = "dep", version = "0.0.0")\nbazel_dep(name = "platforms", version = "1.0.0")\n'
         'local_path_override(module_name = "dep", path = "dep")\n'
         f'bazel_dep(name = "rules_ocx", version = "0.0.0")\nlocal_path_override(module_name = "rules_ocx", path = "{ROOT}")\n'
     )  # fmt: skip

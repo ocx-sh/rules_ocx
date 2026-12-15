@@ -5,6 +5,7 @@
 # The remote-execution rig (e2e/rbe). Included from the root taskfile under the namespace `rig`
 # (rig:up, rig:seed, rig:test, rig:down). Run state lives under RIG_RUN_DIR; every Bazel call
 # drops all rc files and loads only e2e/rbe/rig.bazelrc, and every ocx call gets a scratch OCX_HOME.
+# Run the legs one after another: they share one registry access log, which each test reads by line offset.
 
 version: "3"
 
@@ -15,8 +16,9 @@ vars:
   RIG_RUN_DIR: '{{.RIG_RUN_DIR | default (printf "%s/../e2e/rbe/.run" .TASKFILE_DIR)}}'
   RIG_OUTPUT_ROOT: '{{.RIG_OUTPUT_ROOT | default (printf "%s/bazel" .RIG_RUN_DIR)}}'
   RIG_PROFILES: '{{.RIG_PROFILES | default "nativelink"}}'
-  # The ocx under test: the OCX_INSTALL_BINARY of the ocx-under-test action when it is set.
+  # The ocx the rig runs: OCX when given, else OCX_INSTALL_BINARY (set by the ocx-under-test action), else `ocx` on PATH.
   OCX: '{{.OCX | default (env "OCX_INSTALL_BINARY") | default "ocx"}}'
+  # An executable name on PATH: e2e/rbe/tests/conftest.py resolves it with shutil.which, so a shell function or alias does not work.
   BAZEL: '{{.BAZEL | default "bazel"}}'
   RIG_BACKEND: '{{.RIG_BACKEND | default "buildbarn"}}'
 

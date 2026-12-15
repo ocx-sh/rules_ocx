@@ -451,17 +451,6 @@ def _fact_tables(lock_json: dict, key: str) -> list[dict]:
     return hits
 
 
-def plant_fact(ws: Workspace, key: str, change) -> None:
-    """Replaces the stored fact `key` by `json.dumps(change(decoded))`: a planted damaged value."""
-    path = ws.path / "MODULE.bazel.lock"
-    lock_json = json.loads(path.read_text(encoding="utf-8"))
-    hits = _fact_tables(lock_json, key)
-    assert hits, f"no fact {key!r} in {path}"
-    for facts in hits:
-        facts[key] = json.dumps(change(json.loads(facts[key])))
-    path.write_text(json.dumps(lock_json, indent=2), encoding="utf-8")
-
-
 def drop_fact(ws: Workspace, key: str) -> None:
     """Removes the stored fact `key`: a declaration whose fact is missing."""
     path = ws.path / "MODULE.bazel.lock"

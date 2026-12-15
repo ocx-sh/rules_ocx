@@ -71,12 +71,12 @@ def test_non_root_package_facts_need_no_registry(log) -> None:
     from conftest import Workspace as W
     from conftest import _counting_wrapper
 
-    test_id = "v16-" + __import__("uuid").uuid4().hex[:6]
+    test_id = "non-root-" + __import__("uuid").uuid4().hex[:6]
     ws_dir = RUN / "ws" / test_id
     shutil.rmtree(ws_dir, ignore_errors=True)
     (ws_dir / "dep").mkdir(parents=True)
     (ws_dir / "MODULE.bazel").write_text(
-        'module(name = "v16_root")\nbazel_dep(name = "dep", version = "0.0.0")\n'
+        'module(name = "non_root_ws")\nbazel_dep(name = "dep", version = "0.0.0")\n'
         'local_path_override(module_name = "dep", path = "dep")\n'
         f'bazel_dep(name = "rules_ocx", version = "0.0.0")\nlocal_path_override(module_name = "rules_ocx", path = "{ROOT}")\n'
     )  # fmt: skip
