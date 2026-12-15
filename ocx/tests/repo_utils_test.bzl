@@ -182,6 +182,21 @@ def _make_ocx_env_test_impl(ctx):
     asserts.true(env, "/w/cfg.toml" in replaced.watched, "the attr config is not watched")
     asserts.false(env, "/site/config.toml" in replaced.watched, "the shadowed ambient config is still watched")
 
+    # no_config (attr or ambient OCX_NO_CONFIG) keeps the system tier in the
+    # watch set and drops the user tier.
+    for nc_ctx in [
+        _env_ctx(env = {"HOME": "/home/u"}, no_config = True),
+        _env_ctx(env = {"HOME": "/home/u", "OCX_NO_CONFIG": "1"}),
+    ]:
+        make_ocx_env(nc_ctx, host)
+        asserts.equals(env, ["/etc/ocx/config.toml"], nc_ctx.watched)
+    open_ctx = _env_ctx(env = {"HOME": "/home/u"})
+    make_ocx_env(open_ctx, host)
+    asserts.equals(env, ["/etc/ocx/config.toml", "/home/u/.config/ocx/config.toml"], open_ctx.watched)
+    win_ctx = _env_ctx(env = {"ProgramFiles": "C:\\PF", "APPDATA": "C:\\A"})
+    make_ocx_env(win_ctx, host_info("windows 10", "amd64"))
+    asserts.equals(env, ["C:\\PF\\ocx\\config.toml", "C:\\A\\ocx\\config.toml"], win_ctx.watched)
+
     # The store lives inside the repository being fetched, which cannot be
     # watched — so ocx's ~/.ocx rung is dropped rather than pointed at a path
     # that will not exist on the next machine, and the client's own OCX_HOME
@@ -367,20 +382,34 @@ def _ambient_config_paths_test_impl(ctx):
         "/home/u/Library/Application Support/ocx/config.toml",
     ], ambient_config_paths(False, True, posix_env))
 
-    # Windows: APPDATA, backslashes, no /etc tier.
+    # Windows: %ProgramFiles%\ocx\config.toml, then APPDATA, backslashes, no /etc tier.
     asserts.equals(env, [
+        "D:\\PF\\ocx\\config.toml",
         "C:\\Users\\u\\AppData\\Roaming\\ocx\\config.toml",
     ], ambient_config_paths(
         True,
         False,
-        {"APPDATA": "C:\\Users\\u\\AppData\\Roaming", "HOME": "", "XDG_CONFIG_HOME": ""},
+        {"ProgramFiles": "D:\\PF", "APPDATA": "C:\\Users\\u\\AppData\\Roaming", "HOME": "", "XDG_CONFIG_HOME": ""},
     ))
 
-    # Windows without APPDATA: no /etc tier and no user tier.
-    asserts.equals(env, [], ambient_config_paths(
+    # Windows without APPDATA: the system tier only. Unset, empty or
+    # POSIX-absolute ProgramFiles falls back to the default install path.
+    for pf in [None, "", "/home/u"]:
+        asserts.equals(env, ["C:\\Program Files\\ocx\\config.toml"], ambient_config_paths(
+            True,
+            False,
+            {"ProgramFiles": pf} if pf != None else {"APPDATA": "", "HOME": "/home/u", "XDG_CONFIG_HOME": "/x/cfg"},
+        ))
+
+    # no_config: ocx still loads the system tier (locked sections apply) and
+    # nothing else — on every host OS.
+    asserts.equals(env, ["/etc/ocx/config.toml"], ambient_config_paths(False, False, posix_env, True))
+    asserts.equals(env, ["/etc/ocx/config.toml"], ambient_config_paths(False, True, posix_env, True))
+    asserts.equals(env, ["D:\\PF\\ocx\\config.toml"], ambient_config_paths(
         True,
         False,
-        {"APPDATA": "", "HOME": "/home/u", "XDG_CONFIG_HOME": "/x/cfg"},
+        {"ProgramFiles": "D:\\PF", "APPDATA": "C:\\Users\\u\\AppData\\Roaming"},
+        True,
     ))
 
     # macOS without HOME: no Application Support tier to derive, and XDG stays

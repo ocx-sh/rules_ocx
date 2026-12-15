@@ -206,7 +206,7 @@ _TRANSIENT_RETRIES = 2
 _RETRYABLE = [75]
 
 # Env vars consulted to locate the platform user-config directory.
-_CONFIG_HOME_ENV = ["XDG_CONFIG_HOME", "HOME", "APPDATA"]
+_CONFIG_HOME_ENV = ["XDG_CONFIG_HOME", "HOME", "APPDATA", "ProgramFiles"]
 
 # ocx's BooleanString set, case-insensitive.
 _TRUTHY = ["1", "y", "yes", "on", "true"]
@@ -260,7 +260,7 @@ def is_absolute_path(path, is_windows):
     return (len(path) > 2 and path[1] == ":" and path[2] in "/\\" and
             path[0].lower() in _DRIVE_LETTERS)
 
-def ambient_config_paths(is_windows, is_macos, env):
+def ambient_config_paths(is_windows, is_macos, env, no_config = False):
     """The host config files ocx would load, in ocx precedence order.
 
     Bazel cannot invalidate on a file it never reads, so the repository rules
@@ -268,24 +268,30 @@ def ambient_config_paths(is_windows, is_macos, env):
     `repository_ctx.watch()` registers absence too and creating the file
     refetches. Pure function of plain values so tests can cover it.
 
+    The `$OCX_HOME` tier is not here: the fetch runs use a scratch OCX_HOME.
+
     Args:
         is_windows: host flag.
         is_macos: host flag (different user-config directory).
-        env: {var: value} for XDG_CONFIG_HOME, HOME and APPDATA; "" when unset.
+        env: {var: value} for XDG_CONFIG_HOME, HOME, APPDATA and ProgramFiles; "" when unset.
+        no_config: OCX_NO_CONFIG=1 — ocx then loads only the system tier
+            (its locked sections still apply) and skips the user tier.
 
     Returns:
         list of absolute path strings, lowest precedence first.
     """
     sep = "\\" if is_windows else "/"
-    paths = []
-    if not is_windows:
-        # ponytail: ocx reads the literal /etc/ocx/config.toml on every OS —
-        # Rust resolves it drive-relative on Windows, so C:\etc\ocx\config.toml
-        # is a real (system-locked, non-overridable) tier there. It is skipped
-        # anyway: "/etc/..." is not absolute for a Windows host, so ctx.watch()
-        # cannot take it as spelled, and the drive it lands on is not knowable
-        # here. Documented gap — on Windows, editing that file does not refetch.
-        paths.append("/etc/ocx/config.toml")
+    if is_windows:
+        # ocx: %ProgramFiles%\ocx\config.toml; unset, empty or POSIX-absolute
+        # falls back to the default install path.
+        program_files = env.get("ProgramFiles", "")
+        if not program_files or program_files.startswith("/"):
+            program_files = "C:\\Program Files"
+        paths = [sep.join([program_files, "ocx", "config.toml"])]
+    else:
+        paths = ["/etc/ocx/config.toml"]
+    if no_config:
+        return paths
 
     config_home = ""
     if is_windows:
@@ -324,8 +330,8 @@ CONFIG_ATTRS = {
         doc = "Ignore the host's discovered config tiers (the user config, " +
               "$OCX_HOME/config.toml) and the managed-config snapshot — sets OCX_NO_CONFIG=1, " +
               "and blanks an ambient OCX_CONFIG, which OCX_NO_CONFIG alone does not " +
-              "prune. The sections of /etc/ocx/config.toml that the system config locks " +
-              "still apply, and so does the `config` attr. Use this when a corporate managed config " +
+              "prune. The system config is still loaded, so the sections it locks " +
+              "still apply (and are still watched), and so does the `config` attr. Use this when a corporate managed config " +
               "must not reach the build; it also opts out of the exit-78 gate a " +
               "required-but-unsynced managed config raises.",
     ),
@@ -532,17 +538,18 @@ def make_ocx_env(ctx, host):
     # them — and their presence shadows whatever the CI image exported.
     env.update(policy_exports(ctx.attr.allow_unverified, ctx.attr.allow_yanked))
 
-    if not ctx.attr.no_config and not truthy(ctx.getenv("OCX_NO_CONFIG")):
-        for path in ambient_config_paths(
-            host.is_windows,
-            host.ocx_platform.startswith("darwin"),
-            {key: ctx.getenv(key) or "" for key in _CONFIG_HOME_ENV},
-        ):
-            # ambient_config_paths() derives its user tier from HOME/APPDATA,
-            # neither of which it tests for absoluteness — a relative one would
-            # crash ctx.watch(). Skip the tier instead.
-            if is_absolute_path(path, host.is_windows):
-                ctx.watch(path)
+    # Under no_config ocx still loads the system tier, so it is still watched.
+    for path in ambient_config_paths(
+        host.is_windows,
+        host.ocx_platform.startswith("darwin"),
+        {key: ctx.getenv(key) or "" for key in _CONFIG_HOME_ENV},
+        ctx.attr.no_config or truthy(ctx.getenv("OCX_NO_CONFIG")),
+    ):
+        # ambient_config_paths() derives its tiers from HOME/APPDATA/ProgramFiles,
+        # none of which it tests for absoluteness — a relative one would
+        # crash ctx.watch(). Skip the tier instead.
+        if is_absolute_path(path, host.is_windows):
+            ctx.watch(path)
     return struct(env = env, home = home)
 
 def ocx_bin(ctx):
