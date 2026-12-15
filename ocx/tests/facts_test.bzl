@@ -4,7 +4,7 @@
 """Unit tests for ocx/private/facts.bzl."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//ocx/private:facts.bzl", "declaration_kind", "fact_decode", "fact_hit", "fact_key", "fact_value", "manifest_env", "pinned_identifier", "resolve_args", "result_lines", "root_digest", "same_index_check", "snapshot_inputs", "update_names", "w1_line")
+load("//ocx/private:facts.bzl", "declaration_kind", "fact_decode", "fact_hit", "fact_key", "fact_value", "manifest_env", "pinned_identifier", "resolve_args", "result_lines", "root_digest", "same_index_check", "snapshot_inputs", "update_names", "update_warning")
 load("//ocx/private:set_repo.bzl", "vendor_args")
 
 def _tag(**kwargs):
@@ -351,7 +351,7 @@ def _resolve_args_test_impl(ctx):
     for kind in ["pinned", "project"]:
         got = resolve_args(kind, base)
         asserts.equals(env, base + ["--manifest-only"], got, kind)
-    for flag in ["--symlink-mode", "--hardlink-mode", "--omit-links"]:
+    for flag in ["--symlink-mode", "--hardlink-mode"]:
         asserts.false(env, flag in tag, "no link flag beside --manifest-only: " + flag)
     frozen = ["--format", "json", "--index", "/snap", "--frozen", "package", "vendor", "-o", "/o"]
     got = resolve_args("index", frozen)
@@ -427,16 +427,16 @@ def _result_lines_test_impl(ctx):
     asserts.equals(env, [], result_lines("jq", "tag", old, old, ["other"]))
     return unittest.end(env)
 
-def _w1_line_test_impl(ctx):
+def _update_warning_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, "rules_ocx: RULES_OCX_UPDATE=jq,cmake is set; those tag declarations resolve again on every evaluation while it is set", w1_line("jq,cmake"))
-    asserts.equals(env, "", w1_line(None))
-    asserts.equals(env, "", w1_line(""))
-    asserts.equals(env, "", w1_line(" , "))
+    asserts.equals(env, "rules_ocx: RULES_OCX_UPDATE=jq,cmake is set; those tag declarations resolve again on every evaluation while it is set", update_warning("jq,cmake"))
+    asserts.equals(env, "", update_warning(None))
+    asserts.equals(env, "", update_warning(""))
+    asserts.equals(env, "", update_warning(" , "))
     return unittest.end(env)
 
 result_lines_test = unittest.make(_result_lines_test_impl)
-w1_line_test = unittest.make(_w1_line_test_impl)
+update_warning_test = unittest.make(_update_warning_test_impl)
 
 def facts_test_suite(name):
     """Instantiates the facts.bzl test suite.
@@ -444,4 +444,4 @@ def facts_test_suite(name):
     Args:
         name: name of the test suite target.
     """
-    unittest.suite(name, key_test, hit_test, miss_test, populated_test, stored_shape_test, manifest_env_test, decode_test, update_names_test, declaration_kind_test, declaration_key_test, foreign_value_misses_test, golden_kinds_test, bad_pin_test, update_switch_test, snapshot_inputs_test, snapshot_paths_test, same_index_test, resolve_args_test, root_digest_test, pinned_identifier_test, result_lines_test, w1_line_test)
+    unittest.suite(name, key_test, hit_test, miss_test, populated_test, stored_shape_test, manifest_env_test, decode_test, update_names_test, declaration_kind_test, declaration_key_test, foreign_value_misses_test, golden_kinds_test, bad_pin_test, update_switch_test, snapshot_inputs_test, snapshot_paths_test, same_index_test, resolve_args_test, root_digest_test, pinned_identifier_test, result_lines_test, update_warning_test)

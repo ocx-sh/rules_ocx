@@ -371,7 +371,7 @@ def result_lines(name, kind, stored, value, update_names):
         if platform in old["pins"] and old["pins"][platform] != pin
     ]
 
-def w1_line(raw):
+def update_warning(raw):
     """The warning for a set `RULES_OCX_UPDATE`, or "" when it names nothing (pure).
 
     Args:

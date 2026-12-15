@@ -20,7 +20,7 @@ from the process.
 """
 
 load("//ocx/private:download.bzl", "fetch_ocx_binary", "ocx_download")
-load("//ocx/private:facts.bzl", "declaration_kind", "fact_decode", "fact_hit", "fact_key", "fact_value", "manifest_env", "pinned_identifier", "resolve_args", "result_lines", "root_digest", "same_index_check", "snapshot_inputs", "update_names", "w1_line")
+load("//ocx/private:facts.bzl", "declaration_kind", "fact_decode", "fact_hit", "fact_key", "fact_value", "manifest_env", "pinned_identifier", "resolve_args", "result_lines", "root_digest", "same_index_check", "snapshot_inputs", "update_names", "update_warning")
 load("//ocx/private:hub.bzl", "hub_platform_error", "ocx_hub_repo")
 load("//ocx/private:platforms.bzl", "host_info", "platform_constraints", "slug")
 load("//ocx/private:repo_utils.bzl", "POLICY_ATTRS", "policy_kwargs", "resolve_policy", "run_ocx")
@@ -327,7 +327,7 @@ def _ocx_impl(module_ctx):
     # One recorded read per evaluation; it only decides whether a `tag` fact is trusted.
     raw_update = module_ctx.getenv("RULES_OCX_UPDATE")
     update = update_names(raw_update)
-    warning = w1_line(raw_update)
+    warning = update_warning(raw_update)
     if warning:
         print(warning)  # buildifier: disable=print
     declarations = []
