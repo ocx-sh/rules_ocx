@@ -131,7 +131,9 @@ Passed through to repo rules as well:
 and `OCX_EXTRA_CA_CERTS` (extra TLS roots, for
 example a corporate proxy CA). Together with `OCX_MIRRORS` and
 `OCX_INSECURE_REGISTRIES` above, that is the whole forwarded set. `OCX_HOME` is
-never forwarded: every `ocx` run gets a fresh scratch `OCX_HOME`.
+never forwarded: every `ocx` run of the extension and the repository rules gets
+a fresh scratch `OCX_HOME`. The [update targets](docs/guides/update-locks.md)
+run in your own.
 
 `OCX_CONFIG` must be **absolute**. A repository rule runs from
 Bazel's own working directory, so a relative value names a different file than
@@ -155,7 +157,8 @@ invocation. Project context comes from the explicit `--project` flag, and
 closes the directory walk a fetch would otherwise run from Bazel's own working
 directory.
 
-The managed-config refresh wants a TTY no repo rule has.
+`OCX_NO_CONFIG_REFRESH=1` keeps the background managed-config refresh off, so
+a fetch never changes the managed tier.
 
 ## Weakening posture: `ocx.policy`
 
@@ -170,9 +173,14 @@ ocx.policy(
 ```
 
 With no tag the defaults apply and nothing is loosened. The tag cannot *enable*
-verification. ocx attaches that only under an operator-configured
-`[[trust.policy]]`, so these attrs can only decline to switch it off. A
-non-root or duplicate tag fails the build before any repository is declared.
+verification. ocx attaches it on a fetch under an operator `[[trust.policy]]`
+that covers a package, or through the `signatures` setting of a registry
+(`if_declared`, the default, verifies a package whose index lists publishers;
+`required` refuses one that lists none; `off` skips the check), so these attrs
+can only decline to switch it off. `allow_unverified` applies to every package
+of the build, and a system config that sets `signatures` for a registry refuses
+it with exit 81. A non-root or duplicate tag fails the build before any
+repository is declared.
 
 Root-only governs the **tag**. The same two attrs also sit on the public
 `ocx_set_repo` rule in `//ocx:defs.bzl`. A module that declares that rule
@@ -182,19 +190,22 @@ directly, instead of going through this extension, sets its own posture.
 
 Guide: <https://ocx.sh/integrations/bazel/concepts/trust-and-config/>.
 
-ocx layers its site configuration system, user, `$OCX_HOME/config.toml`,
+ocx layers its configuration system, user, `$OCX_HOME/config.toml`,
 managed-config snapshot, `OCX_CONFIG` and `--config`. The repository rules run
 inside that chain rather than around it. Whatever mirrors and
 registries your system and user config declare apply to the fetch. The
-`$OCX_HOME` tiers of your machine do not, because every run has a scratch home.
+`$OCX_HOME` tiers of your machine do not, because every fetch run has a scratch
+home.
 
 Because Bazel can only invalidate on inputs it knows, a set repository
-**watches every discovered config path**, including the ones that do not exist
-yet. Creating a user config file refetches the set repositories. That is
-deliberate: a config edit that changes what a fetch resolves must not survive
-as a stale cache entry. `/etc/ocx/config.toml` is skipped on Windows, because
-ocx reads that literal path there drive-relative and it is not an absolute
-Windows path.
+**watches every config file ocx would discover**, including the ones that do
+not exist yet: the system file of the OS, the user file and every entry of an
+ambient `OCX_CONFIG`. Creating a user config file refetches the set
+repositories. That is deliberate: a config edit that changes what a fetch
+resolves must not survive as a stale cache entry. Under `no_config` (the attr,
+or an ambient `OCX_NO_CONFIG`) the system file stays watched, because ocx still
+loads it. [Trust and config](docs/concepts/trust-and-config.md#the-config-chain)
+names the paths per OS.
 
 Two attrs on both `ocx.project()` and `ocx.package()` take the host out of the
 loop:
@@ -211,16 +222,16 @@ ocx.project(
 ```
 
 `config` sets `OCX_CONFIG` and overrides an ambient one. `no_config` sets
-`OCX_NO_CONFIG=1` and drops the user and managed tiers and every section of the
-system config that it does not lock. It keeps an explicit `config`, and it
-blanks an ambient `OCX_CONFIG`. Together the two attrs are the hermetic
-pattern: the build reads the file you committed, plus whatever the system
-config locks.
+`OCX_NO_CONFIG=1`, which drops the user, `$OCX_HOME` and managed tiers and
+every section of the system config that it does not lock. It keeps an explicit
+`config`, and it blanks an ambient `OCX_CONFIG`. Together the two attrs are the
+hermetic pattern: the build reads the file you committed, plus whatever the
+system config locks.
 
 **Pinning a Sigstore trusted root.** ocx takes the trusted root of a verifying
-fetch from a `[sigstore."<fulcio host>"]` table in its config tiers. Every run
-has a scratch `$OCX_HOME`, so its `sigstore/trusted-root.json` convention file
-never exists. A build pins the root in the file `config` names:
+fetch from a `[sigstore."<fulcio host>"]` table in its config tiers. Every fetch
+run has a scratch `$OCX_HOME`, so its `sigstore/trusted-root.json` convention
+file never exists. A build pins the root in the file `config` names:
 
 ```toml
 # ocx-config.toml, named by config = "//:ocx-config.toml"
@@ -228,25 +239,27 @@ never exists. A build pins the root in the file `config` names:
 trusted_root_json = '''{ ...the trusted-root document... }'''
 ```
 
-The table supplies the root. Verification still needs an operator
-`[[trust.policy]]`. `config` reaches ocx by path, not as a copy, so
-`trusted_root = "trusted-root.json"` resolves against the directory of that
-config file, and Bazel watches only the config file: an edit to a root kept
-beside it does not refetch. `trusted_root_json` inlines the document, so the one
-watched file carries it. A table the system config locks wins over `config`.
+The table supplies the root. Verification still needs a `[[trust.policy]]` or a
+`signatures` setting, and the same `config` file can carry either. `config`
+reaches ocx by path, not as a copy, so `trusted_root = "trusted-root.json"`
+resolves against the directory of that config file, and Bazel watches only the
+config file: an edit to a root kept beside it does not refetch.
+`trusted_root_json` inlines the document, so the one watched file carries it. A
+table the system config locks wins over `config`.
 
 **Managed config in CI**: a `[managed]` source that is required (the default)
-but has never been synced exits **78 on every ocx command**. The repository
-rules never run `ocx config setup` or `ocx config update` themselves. Adoption
-stays an explicit human step. The failure message names the command to run, and
-`no_config = True` or `OCX_NO_CONFIG=1` opts the build out of the tier.
+exits **78 on every ocx command** while no snapshot is synced. A fetch's scratch
+`$OCX_HOME` holds none. The repository rules never run `ocx config setup` or
+`ocx config update` themselves. Adoption stays an explicit human step. The
+failure message names the command to run, and `no_config = True` or
+`OCX_NO_CONFIG=1` opts the build out of the tier.
 
 ## Reproducibility
 
 Guide: <https://ocx.sh/integrations/bazel/guides/ci-reproducible/>.
 
 - **Project tier** is fully pinned by your committed `ocx.lock` (per-platform
-  sha256 digests). A stale lock fails `ocx vendor` with exit 65 and names
+  sha256 digests). A stale lock fails the fetch with exit 65 and names
   `ocx lock`. Nothing is written to your checkout.
 - **Package tier**, pick one:
   - `index = "//:index"` freezes tags. Commit an index snapshot

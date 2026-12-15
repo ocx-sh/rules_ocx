@@ -102,11 +102,17 @@ Add this line to `.gitattributes`:
 MODULE.bazel.lock merge=bazel-lockfile-merge
 ```
 
-## Fix an update that fails
+## Know what an update writes
 
-- The target exits with the exit code of `ocx`, and the `ocx` message names the cause.
-- `ocx` writes the lock by one atomic rename. A failed update leaves the old `ocx.lock` as it was.
-- `ocx update` creates `.ocx/toolchain` beside your `ocx.toml` and, for an index, a `config.json` in the snapshot. Both are `ocx` files, not Bazel ones. `.ocx/toolchain` ignores itself in git, and `ocx` offers no switch that stops the write.
+- A `project` target writes `ocx.lock`.
+  It also renders the toolchain home `.ocx/toolchain` beside your `ocx.toml`, which holds its own `.gitignore`, and a render marker under `$OCX_HOME/state/projects/<key>/`.
+  `ocx update` has no flag that skips the render. `--no-pull` only skips the install of the packages whose pin moved.
+- An `index` target changes only the snapshot directory.
 - The target sets `OCX_NO_CONSENT=1`, so `ocx` stamps no shell-activation consent for your project under `$OCX_HOME/state/projects/`.
 - The target uses your `OCX_HOME`, the `ocx` configuration of your machine and its credentials. It does not use a scratch home.
 - `no_config`, `config` and the `ocx.policy` settings of the module apply to the update as they do to the build.
+
+## Fix an update that fails
+
+- The target exits with the exit code of `ocx`, and the `ocx` message names the cause.
+- `ocx` writes the lock by one atomic rename, and a failed resolution writes nothing. A failed update leaves the old `ocx.lock` as it was.

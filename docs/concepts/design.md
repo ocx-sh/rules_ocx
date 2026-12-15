@@ -13,7 +13,7 @@ It is the one `ocx` document the rules parse.
 The rules read what the manifest lists (packages, tools, the launchers and symlinks written, and the platform) and nothing else about the store or the registry.
 The manifest holds no list of files: the set repository finds them by walking `l/` and `p/`, and runs `ocx vendor` with `--symlink-mode skip --hardlink-mode copy`, so a set holds real files only and the symlinks are declared back from `vendor.packages[].symlinks`.
 A manifest with another schema version fails the fetch and names the version it carries.
-A patch configured in `ocx` never reaches a vendored set: the manifest is the same with or without it (see [Trust and config](trust-and-config.md#patches)).
+`ocx vendor` writes no patch companions, so a patch configured in `ocx` never reaches a vendored set (see [Trust and config](trust-and-config.md#patches)).
 
 ## Tool sets
 
@@ -54,7 +54,7 @@ The launcher of a tool is a small native program, not a script.
 It applies the environment the manifest lists for the tool and starts the binary.
 It finds its record file `NAME.launch` beside the path it was started by.
 It finds its root through the runfiles tree of the action, then through the runfiles manifest.
-It exits 78 only when neither gives it a root.
+It exits 78 and names the candidates it rejected when neither gives it a root.
 
 On Windows, Bazel writes only the runfiles manifest by default, so a Windows build needs no `--enable_runfiles`.
 On macOS the arm64 launcher carries an ad-hoc signature, which Apple silicon requires to start native code.
@@ -69,7 +69,8 @@ Inputs are content-addressed, so a tool pinned by digest gives the same action k
 
 ## What ocx is for
 
-`ocx` runs only when Bazel fetches a repository: once per listed platform of a tag, and only when its fact is missing, to compute that fact, and once per set repository to vendor it.
+`ocx` runs when Bazel fetches a repository: once per listed platform of a tag, and only when its fact is missing, to compute that fact, and once per set repository to vendor it.
+It also runs when you `bazel run` an [update target](../guides/update-locks.md).
 No action runs `ocx`, and a build with the repositories already fetched needs neither the binary nor the network.
 The extension downloads the `ocx` release it needs, pinned in the module and checked against its sha256.
 That release must be ocx 0.7.0 or newer.

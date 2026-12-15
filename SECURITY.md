@@ -34,7 +34,11 @@ Only the latest release is supported with security updates.
   equivalent to trusting whoever publishes the ocx release itself.
 - What a build verifies or accepts is decided by `MODULE.bazel` alone:
   `ocx.policy(allow_unverified, allow_yanked)` is written on every invocation
-  and never read from the environment. Ambient variables can still weaken
+  and never read from the environment. The tag can only loosen. ocx attaches
+  signature verification under a `[[trust.policy]]` or a registry `signatures`
+  setting of the config tiers, and `allow_unverified` switches it off for every
+  package of the build; a system config that sets `signatures` for a registry
+  refuses it with exit 81. Ambient variables can still weaken
   transport — `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and
   `OCX_EXTRA_CA_CERTS`; digest-pinned references (`@sha256:`; a
   project's `ocx.lock` always pins) are the mitigation. The Sigstore trusted
@@ -48,11 +52,12 @@ Only the latest release is supported with security updates.
 - The host's ocx configuration is a trust boundary the build inherits: ocx
   layers system → user → `$OCX_HOME/config.toml` → the managed-config
   snapshot → `OCX_CONFIG` → `--config`, and the repository rules run inside
-  that chain. `[patches]` never reaches a vendored tool: a vendor is a
-  render, and companions are not modelled in it, so `OCX_PATCHES` and
-  `OCX_PATCH_SNAPSHOT` change nothing in the vendored environment. Mirrors,
-  registries and the trust policy do apply. `OCX_NO_CONFIG` alone prunes only
-  the *discovered* tiers, and the system config keeps the sections it locks;
-  the `no_config = True` attr additionally blanks
-  an ambient `OCX_CONFIG`, and pairs with
-  `config` to pin exactly what the build reads.
+  that chain. The `$OCX_HOME` tiers of the machine never reach a fetch, because
+  every fetch run has a scratch home. A patch never reaches a vendored tool:
+  a vendor writes no patch companions, so `[patches]` changes nothing in the
+  vendored environment. Mirrors, registries and the trust policy do apply.
+  `OCX_NO_CONFIG` alone prunes only the *discovered* tiers, and the system
+  config keeps the sections it locks; the `no_config = True` attr additionally
+  blanks an ambient `OCX_CONFIG`, and pairs with `config` to pin exactly what
+  the build reads. The update targets (`bazel run @<hub>//:update`) run in your
+  own `OCX_HOME`, with your ocx configuration and credentials.

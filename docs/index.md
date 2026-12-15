@@ -30,7 +30,7 @@ register_toolchains("@tools//:all")
 ```
 
 Every executable a package declares becomes a target such as `@tools//:shellcheck`.
-rules_ocx needs Bazel 9 and a recent `ocx`; see the [requirements](https://github.com/ocx-sh/rules_ocx#requirements).
+rules_ocx needs Bazel 9 and ocx 0.7.0 or newer; see the [requirements](https://github.com/ocx-sh/rules_ocx#requirements).
 
 [Start the tutorial](tutorial.md) to run `shellcheck` in a Bazel test without installing it.
 

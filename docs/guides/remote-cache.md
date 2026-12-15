@@ -18,7 +18,7 @@ Remote execution is supported.
 ## Require what the build needs
 
 - Bazel 9. The module declares `bazel_compatibility = [">=9.0.0"]` and needs Bazel 9 or newer.
-- A supported `ocx`, because the extension and every set repository run it: see [what ocx is for](../concepts/design.md#what-ocx-is-for).
+- ocx 0.7.0 or newer, because the extension and every set repository run it. rules_ocx downloads a pinned release: see [what ocx is for](../concepts/design.md#what-ocx-is-for).
 - `platforms` on every tag, naming each platform an executor may have.
 
 ## Keep action keys stable

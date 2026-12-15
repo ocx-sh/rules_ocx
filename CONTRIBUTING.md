@@ -18,16 +18,21 @@ Thanks for helping out! Ground rules:
   [ocx-sh/ocx](https://github.com/ocx-sh/ocx) instead.
 - The pinned ocx version (`ocx/private/versions.bzl`) and the vendored
   manifest (`dist/dist.json`) are bumped together, deliberately.
-- The extension reads only `module_ctx.os`, the tags, the tag's `ocx.lock` and
-  the `OCX_INSTALL_*` variables, and runs `ocx vendor --manifest-only` only to
-  compute facts that miss; every other host interaction lives in repository
-  rules (`AGENTS.md`, invariant 3).
-- `ocx vendor` is the only ocx command rules_ocx runs and `manifest.json` the
-  only ocx document it reads; `task guard:check` enforces both.
+- The extension reads only `module_ctx.os`, the tags, the tag's `ocx.lock`, the
+  files of an index snapshot, `RULES_OCX_UPDATE` and the `OCX_INSTALL_*`
+  variables, and runs `ocx vendor --manifest-only` only to compute facts that
+  miss; every other host interaction lives in repository rules (`AGENTS.md`,
+  invariant 3).
+- rules_ocx runs `ocx vendor` and `ocx package vendor`, `ocx version` for a
+  local binary, and, only inside the baked update targets, `ocx update
+  --no-pull` and `ocx index update`. `manifest.json` is the only ocx document
+  it reads. `task guard:check` fails on any other ocx subcommand and on a path
+  into an ocx home.
 
 ## Toolchain
 
 The dev toolchain is provisioned by OCX itself (dogfooding): ocx's prompt
 hook (`ocx self setup --hook` once, then `ocx shell allow` in this checkout —
-the hook stays inert until the project has a consent stamp) gives you bazelisk, actionlint, git-cliff, and friends from the committed
-`ocx.toml`/`ocx.lock`; or prefix a command with `ocx exec --`.
+the hook stays inert until the project has a consent stamp) gives you bazelisk,
+actionlint, git-cliff, and friends from the committed `ocx.toml`/`ocx.lock`; or
+prefix a command with `ocx exec --`.

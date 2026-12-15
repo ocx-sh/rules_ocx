@@ -23,7 +23,7 @@ Every set repository checks its own manifest against the fact.
 A difference fails the fetch and names `bazel mod deps --lockfile_mode=update`.
 
 The fetch writes nothing into your checkout.
-Each `ocx` run uses a scratch `OCX_HOME` and stores no shell-activation consent stamp.
+Each `ocx` run uses a scratch `OCX_HOME`, and `ocx vendor` stores no shell-activation consent stamp.
 
 ## Freeze ad-hoc packages
 

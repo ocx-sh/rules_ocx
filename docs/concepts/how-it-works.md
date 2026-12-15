@@ -40,12 +40,13 @@ It finds its record beside itself, and its root through the runfiles tree of the
 
 Bazel declares no symlinks on Windows, so a Windows set whose manifest lists a link fails and names the package.
 Empty directories of a package are not visible to actions on a remote executor.
-The rig showed this on Buildbarn and NativeLink: both drop an empty directory that a local build keeps.
+Buildbarn and NativeLink both drop an empty directory that a local build keeps.
 
 ## What is shared
 
-Every `ocx` run gets a fresh scratch `OCX_HOME` inside its own directory, deleted before it returns.
+Every `ocx` run of the extension and the repository rules gets a fresh scratch `OCX_HOME` inside its own directory, deleted before it returns.
 The store of your shell is never read, and nothing a fetch writes lands in it.
+The [update targets](../guides/update-locks.md) are the exception: they run in your own `OCX_HOME`.
 `HOME` and the process environment stay yours, so a Docker credential helper still works.
 
 A set repository keeps no layer cache between fetches.

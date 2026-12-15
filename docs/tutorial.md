@@ -7,7 +7,7 @@ You never install `shellcheck` on your machine.
 It takes about ten minutes.
 
 You need Bazel 9.
-You also need the `ocx` CLI to write the lock file ([install it](https://ocx.sh/install/)).
+You also need the `ocx` CLI, version 0.7.0 or newer, to write the lock file ([install it](https://ocx.sh/install/)).
 rules_ocx downloads a pinned `ocx` build itself and runs it for every fetch; read [the vendor model](concepts/design.md) first if you want the whole picture.
 
 ## Pin the tool

@@ -19,8 +19,7 @@ The character counts are those of the literal strings in the table.
 | File name inside the package | `shellcheck.exe` | 14 | No |
 
 Joined with backslashes, the example is 237 characters, or 212 with the short output root.
-Measured relative to the execroot, the path of the real program has a prefix of 101 characters for `jq` through the hub with runfiles, and 42 in-tree.
-In that measured path, the short layout takes the package part from 67 to 23 characters.
+Relative to the execroot, the path of the real program has a prefix of 101 characters for `jq` through the hub with runfiles, and 42 in-tree.
 
 ## What already handles it
 
