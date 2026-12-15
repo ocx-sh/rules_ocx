@@ -52,7 +52,8 @@ def _env_ctx(
         no_config = False,
         config = None,
         allow_unverified = False,
-        allow_yanked = False):
+        allow_yanked = False,
+        reads = None):
     """A repository_ctx stand-in for make_ocx_env().
 
     `path` returns the string it was given, resolved against a fixed repo root
@@ -68,6 +69,7 @@ def _env_ctx(
         config: the `config` attr (a path string stands in for the label).
         allow_unverified: the POLICY_ATTRS `allow_unverified` attr.
         allow_yanked: the POLICY_ATTRS `allow_yanked` attr.
+        reads: mutable list every ctx.getenv() name is appended to, or None.
 
     Returns:
         the fake ctx struct.
@@ -76,6 +78,8 @@ def _env_ctx(
     watched = []
 
     def getenv(key):
+        if reads != None:
+            reads.append(key)
         return env.get(key)
 
     def path(p):
@@ -625,7 +629,24 @@ def _sysexit_hints_test_impl(ctx):
     return unittest.end(env)
 
 run_ocx_retry_test = unittest.make(_run_ocx_retry_test_impl)
+
+def _config_home_reads_test_impl(ctx):
+    """make_ocx_env() reads only the home variables the effective no_config leaves in use."""
+    env = unittest.begin(ctx)
+    host = host_info("linux", "amd64")
+    home_vars = ["HOME", "XDG_CONFIG_HOME", "APPDATA", "ProgramFiles"]
+
+    closed = []
+    make_ocx_env(_env_ctx(no_config = True, reads = closed), host)
+    asserts.equals(env, [], [k for k in home_vars if k in closed], "no_config reads a home variable")
+
+    opened = []
+    make_ocx_env(_env_ctx(reads = opened), host)
+    asserts.true(env, "XDG_CONFIG_HOME" in opened and "HOME" in opened, "the user tier reads no home variable")
+    return unittest.end(env)
+
 make_ocx_env_test = unittest.make(_make_ocx_env_test_impl)
+config_home_reads_test = unittest.make(_config_home_reads_test_impl)
 config_path_list_test = unittest.make(_config_path_list_test_impl)
 passthrough_env_test = unittest.make(_passthrough_env_test_impl)
 ambient_config_paths_test = unittest.make(_ambient_config_paths_test_impl)
@@ -654,6 +675,7 @@ def repo_utils_test_suite(name):
         name,
         run_ocx_retry_test,
         make_ocx_env_test,
+        config_home_reads_test,
         config_path_list_test,
         passthrough_env_test,
         ambient_config_paths_test,
