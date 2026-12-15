@@ -77,7 +77,7 @@ A `project` declaration whose lock changed prints `rules_ocx: <name>: tools reco
 Commit the lock together with `ocx.lock` and the index snapshot directory, whole, as ocx leaves it.
 That includes the catalog ocx derives for a published registry, `<registry>/c/index.json`.
 A checkout that lacks it costs one ocx run per declaration on the first evaluation and then matches the lock.
-Declarations that share one snapshot directory behave like one: each fact records the snapshot after the last resolve of the evaluation.
+Declarations that share one snapshot directory behave like one: each declaration that resolves records the snapshot after the last resolve of the evaluation.
 
 While `RULES_OCX_UPDATE` is set, the named `tag` declarations resolve again on every evaluation, and rules_ocx prints a warning each time.
 Pass it with `--repo_env` on the one command, and do not export it in your shell or rc files.

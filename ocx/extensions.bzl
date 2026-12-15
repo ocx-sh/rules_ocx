@@ -152,8 +152,8 @@ _package = tag_class(
                   "resolve completes the catalog ocx derives for a published registry " +
                   "(`<registry>/c/index.json`), and a checkout without it costs one ocx run " +
                   "per declaration before it matches the lock. Declarations that share a " +
-                  "directory behave like one: each fact records the snapshot after the last " +
-                  "resolve of the evaluation.",
+                  "directory behave like one: each declaration that resolves records the " +
+                  "snapshot after the last resolve of the evaluation.",
         ),
         "no_config": attr.bool(
             default = False,
