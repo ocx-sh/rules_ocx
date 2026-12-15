@@ -17,10 +17,11 @@ file; a refresh additionally requires that the incoming manifest only *adds*
 rows to the committed one.
 
 The file lists only releases at or above MIN_OCX_VERSION (versions.bzl): the
-floor refuses any lower version before a download, so such a row is dead data.
-A refresh drops them. While no release at or above the floor exists, the table
-is empty and DEFAULT_OCX_VERSION is below the floor: --check accepts exactly
-that pair and nothing in between. The first release with `ocx vendor` ends it.
+floor refuses any lower version before a download, so such a row is dead data,
+and the upstream manifest lists older releases forever. A refresh drops them.
+While no release at or above the floor exists, the table is empty and
+DEFAULT_OCX_VERSION is below the floor: --check accepts exactly that pair and
+nothing in between. The first release with `ocx vendor` ends it.
 """
 
 import argparse
@@ -77,26 +78,25 @@ def on_release_host(u):
     """True only for a URL that really resolves to the ocx release host.
 
     The path is checked against an *allowlist* of the shape a release asset
-    has, because the blocklist that preceded it was defeated twice — the
-    second time by four payload classes at once.
+    has, because a blocklist of separators is an open set: each payload below
+    passes startswith(ARTIFACT_PREFIX) alone, a ".."-segment refusal alone, or
+    both.
 
-    Generation 1, startswith(ARTIFACT_PREFIX) alone, fell to a dot segment:
-    GitHub normalises "/../" server-side, so ".../releases/download/../../../
-    ../attacker/evil/releases/download/v1/ocx.tar.gz" matches the prefix and
-    still serves *another repository's* release asset. Generation 2 added a
-    ".."-segment refusal, and fell to all four of: a literal backslash
+    A dot segment: GitHub normalises "/../" server-side, so ".../releases/
+    download/../../../../attacker/evil/releases/download/v1/ocx.tar.gz"
+    matches the prefix and still serves *another repository's* release asset.
+    Past a ".."-segment refusal it still passes with a literal backslash
     ("download/..\\..\\..\\..\\attacker\\evil\\..." is one path segment to
     urlsplit and four traversals to github.com, which normalises "\\" to
-    "/"), the same thing spelled %5c, an extra path segment, and a %2f
-    separator. Both generations were verified live — the crafted url 302s to
-    the other repository's asset, byte-identical to fetching it directly. The
-    url and the sha256 sit in the same attacker-authored row, so every one of
-    those reaches attacker-chosen bytes under a matching hash.
+    "/"), the same thing spelled %5c, an extra path segment, or a %2f
+    separator. Each was verified live: the crafted url 302s to the other
+    repository's asset, byte-identical to fetching it directly. The url and
+    the sha256 sit in the same attacker-authored row, so every one of those
+    reaches attacker-chosen bytes under a matching hash.
 
-    Four at once is the argument: a blocklist of separators is an open set,
-    and the next entry is always already out there. ARTIFACT_PATH_RE instead
-    names what a valid url looks like — <tag>/<filename>, no separator in the
-    charset — and everything else is refused by construction.
+    ARTIFACT_PATH_RE instead names what a valid url looks like —
+    <tag>/<filename>, no separator in the charset — and everything else is
+    refused by construction.
 
     The two checks either side of it are not redundant with it; each is the
     only one refusing a case the others pass. startswith() runs on the *raw*
@@ -133,13 +133,13 @@ def on_release_host(u):
 def version_key(v):
     """Parses "x.y.z" into an integer tuple for comparison; die()s on anything
     that is not ASCII dotted-decimal instead of raising. isdigit() is not the
-    check: it accepts superscripts ("0.5.²" -> raw ValueError) and
-    isdecimal() alone accepts Arabic-Indic digits ("٥.٥.٢"
-    parses silently to (5, 5, 2)). A non-string reaches here from
+    check: it accepts superscripts ("0.7.²" -> raw ValueError) and
+    isdecimal() alone accepts Arabic-Indic digits ("٧.٧.٢"
+    parses silently to (7, 7, 2)). A non-string reaches here from
     manifest["latest"]["version"].
     """
     if not isinstance(v, str) or not all(p.isascii() and p.isdecimal() for p in v.split(".")):
-        die(f"{v!r} is not a dotted-numeric version (e.g. '0.5.2')")
+        die(f"{v!r} is not a dotted-numeric version (e.g. '0.7.2')")
     return tuple(int(p) for p in v.split("."))
 
 
@@ -159,6 +159,8 @@ def floor():
 def supported(manifest):
     """The manifest without releases below the floor (the same object when none go).
 
+    The upstream manifest lists older releases forever; a refresh must not
+    admit them, so both sides of the additions-only comparison go through this.
     `latest` is cleared when it names a version below the floor.
     """
     fl = floor()
@@ -268,10 +270,11 @@ def check_row(r, where):
             f"ARTIFACT_HOST/ARTIFACT_PATH in this script deliberately."
         )
     # artifact_url() composes the mirror url as <mirror>/<tag>/<filename>, so
-    # these two are path segments in their own right. Neither was checked: tag
-    # only ever reached die() interpolation, filename only ext_of(), which is
-    # an endswith. OCX_INSTALL_MIRROR_URL fixes the scheme and authority, but a
-    # dot segment here still walks the path below them.
+    # these two are path segments in their own right, and neither is covered by
+    # the url check (tag is otherwise only interpolated into die() text,
+    # filename only reaches ext_of(), an endswith). OCX_INSTALL_MIRROR_URL
+    # fixes the scheme and authority, but a dot segment here still walks the
+    # path below them.
     for field in ("tag", "filename"):
         value = r.get(field)
         # `.` and `..` are inside SEGMENT's charset, so the fullmatch alone
@@ -611,8 +614,7 @@ def main():
     if old_exts and old_exts != new_exts:
         print(
             f"\nNOTE: archive format changed {old_exts} -> {new_exts}. Confirm "
-            f"archive_type() in ocx/private/manifest.bzl maps every new extension "
-            f"and that its docstring names the right cutover version."
+            f"archive_type() in ocx/private/manifest.bzl maps every new extension."
         )
 
 

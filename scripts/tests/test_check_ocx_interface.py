@@ -139,8 +139,8 @@ def main():
     code, out, _ = run({UPDATE: UPDATE_ARGV[0] + 'y = home + "/layers"\n'})
     assert code == 1 and classes(out) == {"home-path"}, out  # the allowance covers the two subcommands only
     code, out, _ = run({"ocx/x.tpl": "ocx env\n"})
-    assert code == 2, out  # a .tpl is no longer scanned: a tree of only one is an empty scan
-    # class 3 is waived for the one parse surface only; classes 1 and 2 still apply there
+    assert code == 2, out  # a .tpl is not scanned: a tree of only one is an empty scan
+    # the metadata class is waived for the one parse surface only; subcommand and home-path still apply there
     exempt = "ocx/private/vendor_manifest.bzl"
     line = 'x = raw.get("entrypoints", [])\n'
     code, out, _ = run({exempt: line})

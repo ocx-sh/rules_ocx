@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The OCX Authors
-"""Guard: rules_ocx touches ocx only through its two vendor commands.
+"""Guard: rules_ocx runs ocx only through its two vendor commands (and, in the update targets, `update`).
 
 Usage: check_ocx_interface.py [ROOT]   (default: the repository root)
 
@@ -91,7 +91,7 @@ OPEN, CLOSE = "([{", ")]}"
 # The update targets bake the argv of `ocx update` / `ocx index update`; these two files may hold those two names.
 UPDATE_ARGV_FILES = frozenset({"ocx/private/update_repo.bzl", "ocx/tests/update_repo_test.bzl"})
 UPDATE_ARGV_FINDINGS = tuple(f": subcommand: ocx subcommand `{name}` is not a vendor form" for name in ("update", "index"))
-# The one parse surface: it builds the manifest struct, so class 3 skips it.
+# The one parse surface: it builds the manifest struct, so the metadata class skips it.
 METADATA_EXEMPT = "ocx/private/vendor_manifest.bzl"
 
 
