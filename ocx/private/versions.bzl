@@ -3,9 +3,10 @@
 
 """Pinned default ocx CLI version.
 
-The ocx CLI declares no stability for its command-line surface across
-versions; rules_ocx therefore pins an exact version and is tested against
-exactly that version. Bump deliberately, together with dist/dist.json.
+`ocx vendor`, whose manifest rules_ocx reads, is experimental in ocx 0.7.x:
+any 0.7.x release may change it. rules_ocx therefore pins an exact version and
+is tested against exactly that version. Bump deliberately, together with
+dist/dist.json.
 `MIN_OCX_VERSION` is the lowest ocx version rules_ocx supports.
 """
 

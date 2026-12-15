@@ -52,7 +52,7 @@ def platform_constraints(platform):
     `@platforms//cpu:{x86_64,aarch64,wasm32}`. The feature `libc.musl` adds
     `@rules_ocx//ocx/constraints:musl`; `libc.glibc`, no libc feature, any
     other feature and any variant add nothing (open vocabulary: an unknown
-    feature must not break a lock that a newer ocx wrote).
+    feature must not break a lock that names it).
 
     Args:
         platform: an ocx platform key ('os/arch[/variant][+feature,...]').
@@ -77,9 +77,8 @@ def platform_constraints(platform):
 def host_info(os_name, arch):
     """Maps a host OS name and arch to ocx release and platform identifiers.
 
-    Linux maps to the musl triple: the ocx musl builds are static, run on any
-    libc, and are the same binaries ocx's own OCI publishing uses — so no
-    libc detection is needed.
+    Linux maps to the musl triple: the ocx musl builds are static and run on
+    any libc, so no libc detection is needed.
 
     Args:
         os_name: `repository_ctx.os.name`, e.g. "linux", "mac os x", "windows 10".

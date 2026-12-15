@@ -184,8 +184,7 @@ def fact_hit(tag, stored, update_names = []):
     """Whether a stored fact still answers this declaration; any difference is a miss.
 
     Args:
-        tag: as in fact_key(), plus `snapshot_files` (what index_inputs() read
-            now) for kind `index`.
+        tag: as in fact_key(), plus `snapshot_files` (what snapshot_inputs() read) for kind `index`.
         stored: the string from the lockfile, or None.
         update_names: the hub names `RULES_OCX_UPDATE` selects; one that names
             a declaration of kind `tag` forces a miss.
@@ -272,7 +271,7 @@ def snapshot_inputs(name, list_dir, read):
     return struct(files = sorted(files), error = "")
 
 def same_index_check(name, manifests):
-    """Step 8: every platform's root came from one image index (pure).
+    """Checks that every platform's root came from one image index (pure).
 
     Args:
         name: the declaration name.
@@ -349,7 +348,7 @@ def result_lines(name, kind, stored, value, update_names):
         name: the declaration name.
         kind: the declaration kind.
         stored: the lockfile's string for the key, or None.
-        value: the text now recorded.
+        value: the text recorded.
         update_names: the hub names `RULES_OCX_UPDATE` selects.
 
     Returns:
@@ -373,7 +372,7 @@ def result_lines(name, kind, stored, value, update_names):
     ]
 
 def w1_line(raw):
-    """W1: the warning for a set `RULES_OCX_UPDATE`, or "" when it names nothing (pure).
+    """The warning for a set `RULES_OCX_UPDATE`, or "" when it names nothing (pure).
 
     Args:
         raw: the variable's text, or None when it is unset.

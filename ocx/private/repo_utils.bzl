@@ -33,14 +33,12 @@ def _env(cls, attr = "", path = False, value = "", hermetic = False, path_list =
     """
     return struct(cls = cls, attr = attr, path = path, value = value, hermetic = hermetic, path_list = path_list)
 
-# The classified env-var table (C-001): every OCX_* key any repository rule
+# The classified env-var table: every OCX_* key any repository rule
 # here ever sets or forwards, one row each, in insertion order. make_ocx_env()
 # reads it, so a new ocx variable is one row plus its class.
 #
-# OCX_ENV — ocx's forwarded entry payload — is deliberately absent: ocx strips
-# an inherited one itself on every compose, and its decoder refuses `OCX_*`
-# keys outright, so there is nothing here left to close. OCX_HOME is likewise
-# absent: it is always a directory inside the repository being fetched, never forwarded.
+# OCX_HOME is absent: it is always a directory inside the repository being
+# fetched, never forwarded.
 OCX_ENV_CLASSES = {
     # site: forwarded verbatim from the ambient environment. getenv() is what
     # registers them with Bazel, so changing one invalidates the fetched repos.
@@ -57,7 +55,7 @@ OCX_ENV_CLASSES = {
     "OCX_MANAGED_CONFIG": _env("site"),
     # Extra TLS roots (a PEM path, or the PEM text) for every registry,
     # index, Sigstore and TUF client — a corporate proxy CA. Outranks every
-    # config.toml tier. Opaque rather than a watched `path` row: a root decides
+    # config.toml tier unless the system config locks its `extra_ca_certs` pair. Opaque rather than a watched `path` row: a root decides
     # whether a fetch connects, never which bytes it gets (digests do), so an
     # edit has nothing to invalidate.
     "OCX_EXTRA_CA_CERTS": _env("site"),
@@ -70,8 +68,8 @@ OCX_ENV_CLASSES = {
     # silently weaken a build), only ever set from a resolved ocx.policy() tag.
     "OCX_NO_VERIFY": _env("explicit", attr = "allow_unverified"),
     "OCX_ALLOW_YANKED": _env("explicit", attr = "allow_yanked"),
-    # pinned: a fixed value on every invocation. --quiet suppresses the very
-    # JSON report the parse surface reads (empty stdout, exit 0). OCX_PROJECT
+    # pinned: a fixed value on every invocation. --quiet suppresses the
+    # stdout report of a run, so an ambient OCX_QUIET is shadowed. OCX_PROJECT
     # is a path, and empty is its documented "unset"; a boolean spelled "0" or
     # "1" shadows an ambient value with a spelling every boolean accepts.
     "OCX_PROJECT": _env("pinned", value = ""),
@@ -215,7 +213,7 @@ _TRANSIENT_RETRIES = 2
 # round-trips plus backoff, multiplied by the platform count on a hub.
 _RETRYABLE = [75]
 
-# Env vars consulted to locate the platform user-config directory.
+# Env vars consulted to locate the platform system and user config files.
 _CONFIG_HOME_ENV = ["XDG_CONFIG_HOME", "HOME", "APPDATA", "ProgramFiles"]
 
 # ocx's BooleanString set, case-insensitive.
@@ -252,9 +250,9 @@ def is_absolute_path(path, is_windows):
 
     Closes only the relative-path case: `repository_ctx.watch()` also
     rejects the broader class "path under the working directory", which this
-    predicate does not detect — an absolute OCX_HOME inside the workspace
-    still fails that check, which is why make_ocx_env passes "" instead of
-    a path rather than leaning on this predicate.
+    predicate does not detect — an absolute path inside the workspace still
+    fails that check, which is why make_ocx_env never watches the scratch
+    OCX_HOME.
 
     Args:
         path: path string to test.
@@ -347,7 +345,7 @@ CONFIG_ATTRS = {
     ),
 }
 
-# The resolved-policy attr schema (C-004): splatted next to CONFIG_ATTRS by
+# The resolved-policy attr schema: splatted next to CONFIG_ATTRS by
 # every repository rule that runs ocx, and by the ocx.policy() tag class in
 # extensions.bzl so one wording serves both. Normally threaded from that single
 # root-only tag via resolve_policy() + policy_kwargs(); set directly on the
@@ -356,13 +354,16 @@ POLICY_ATTRS = {
     "allow_unverified": attr.bool(
         default = False,
         doc = "When true, sets OCX_NO_VERIFY=1 for every invocation — ocx's own documented " +
-              "equivalent of `--no-verify`, so no verify flag is ever put on an argv. " +
+              "equivalent of `--no-verify`, so no verify flag is ever put on an argv and " +
+              "no package of the build is verified. " +
               "When false, OCX_NO_VERIFY=0 is written anyway, so an " +
               "ambient value cannot switch verification off. It cannot switch verification " +
-              "*on*: ocx attaches that only under an operator-configured `[[trust.policy]]`, " +
-              "so this attr can only decline to disable it — and `no_config = True` prunes " +
-              "every discovered policy except one the system config locks, so there is then " +
-              "nothing to decline unless a locked system policy applies.",
+              "*on*: ocx attaches that only under a `[[trust.policy]]` or a registry " +
+              "`signatures` setting in an operator config, so this attr can only decline to " +
+              "disable it — and `no_config = True` prunes every discovered tier except what " +
+              "the system config locks, so there is then nothing to decline unless a locked " +
+              "system policy applies. A system config that requires signatures refuses " +
+              "OCX_NO_VERIFY (exit 81).",
     ),
     "allow_yanked": attr.bool(
         default = False,
@@ -371,7 +372,7 @@ POLICY_ATTRS = {
     ),
 }
 
-# resolve_policy() errors (C-005). Held in constants so a guard test can
+# resolve_policy() errors. Held in constants so a guard test can
 # assert on the fragment without spelling it at its own call site
 # (.claude/rules/starlark.md).
 POLICY_NON_ROOT_MSG = "rules_ocx: ocx.policy() may only be used by the root module (used by '{}')"
@@ -389,7 +390,8 @@ def resolve_policy(instances):
     posture would decide what the *workspace* installs, and a second tag is two
     answers to a one-answer question. Both are reported rather than silently
     dropped — the ecosystem majority ignores a non-root customization tag, but
-    for a security surface a loud stop beats a quiet drop (ADR 0001), and it
+    for a security surface a loud stop beats a quiet drop
+    (.agents/adr/adr_0001_policy-tag-and-env-classes.md), and it
     matches the sibling `download`/`project` tags in this same extension.
 
     Pure, like resolve_platforms(): the error is returned, not raised, so the
@@ -568,11 +570,11 @@ def ocx_bin(ctx):
     On Windows the executable lives next to the stable `ocx` file as
     `ocx.exe`; prefer it when present.
 
+    Watches the binary, so an `ocx.download(version = …)` change refetches
+    every repo that binary produced.
+
     Args:
         ctx: repository_ctx with an `ocx` label attr.
-
-    Watches the binary, so an `ocx.download(version = …)` change refetches
-    every repo the old binary produced.
 
     Returns:
         path object of the executable to invoke.
