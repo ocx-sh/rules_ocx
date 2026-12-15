@@ -34,18 +34,40 @@ Only the latest release is supported with security updates.
   equivalent to trusting whoever publishes the ocx release itself.
 - What a build verifies or accepts is decided by `MODULE.bazel` alone:
   `ocx.policy(allow_unverified, allow_yanked)` is written on every invocation
-  and never read from the environment. The tag can only loosen. ocx attaches
-  signature verification under a `[[trust.policy]]` or a registry `signatures`
-  setting of the config tiers, and `allow_unverified` switches it off for every
-  package of the build; a system config that sets `signatures` for a registry
-  refuses it with exit 81. Ambient variables can still weaken
-  transport — `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and
-  `OCX_EXTRA_CA_CERTS`; digest-pinned references (`@sha256:`; a
-  project's `ocx.lock` always pins) are the mitigation. The Sigstore trusted
-  root of a verifying fetch comes from a `[sigstore."<fulcio host>"]` table of
-  the config tiers, so an ambient `OCX_CONFIG` or a user config can supply one.
-  `no_config = True` with a `config` carrying the table pins it; only a table
-  the system config locks outranks that.
+  and never read from the environment. The tag can only loosen.
+  `allow_unverified` writes `OCX_NO_VERIFY=1`. For every registry of the build,
+  that turns off the signature check of every package (the publishers an index
+  lists and every `[[trust.policy]]`), every refusal that check raises
+  (`signatures = "required"` included) and the signature check of the index
+  catalog (`index_signature = "enforce"` included). One setting stops it: a
+  system config that sets `signatures = "required"` for a registry refuses it
+  with exit 81. Only that value counts, and only from the system config, where
+  `ocx` locks it. A locked `[[trust.policy]]` or `index_signature` does not
+  stop it.
+- The default verifies little. The publishers an index lists count only from a
+  committed copy of the package root, and a fetch runs in a scratch `OCX_HOME`
+  that holds none. A `project` or a `package` with a digest installs
+  unverified, and `signatures = "required"` refuses every package (exit 81).
+  Only the `tag` resolve and an `index` snapshot read publishers. A build that
+  must verify puts a `[[trust.policy]]` in the file `config` names, with
+  `no_config = True` so that no user or home tier supplies another. The page
+  [Trust and config](docs/concepts/trust-and-config.md#what-a-fetch-verifies)
+  lists each kind.
+- Ambient variables can still weaken transport: `OCX_MIRRORS`,
+  `OCX_INSECURE_REGISTRIES` and `OCX_EXTRA_CA_CERTS`. So can the variables no
+  table lists, which `ocx` inherits from the Bazel process: the proxy variables
+  (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) and, on Linux,
+  `SSL_CERT_FILE` and `SSL_CERT_DIR`. A change to one does not refetch.
+  Digest-pinned references (`@sha256:`; a project's `ocx.lock` always pins) are
+  the mitigation.
+- The Sigstore trusted root of a verifying fetch comes from a
+  `[sigstore."<fulcio host>"]` table of the config tiers, so an ambient
+  `OCX_CONFIG` or a user config can supply one. `no_config = True` with a
+  `config` carrying the table pins it; only a table the system config locks
+  outranks that. Bazel watches the config file and nothing it points at, so a
+  `trusted_root`, the path form of `extra_ca_certs` or a signer `key` file is
+  unwatched whichever tier names it. The inline forms (`trusted_root_json`,
+  `extra_ca_certs_pem`, `key_pem`) put the content in the watched file.
 - Package integrity is enforced by OCX itself via OCI digests; `ocx.lock`
   pins per-platform sha256 digests keyed to the upstream registry host,
   making lockfiles portable across mirrors.

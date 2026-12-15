@@ -17,14 +17,20 @@
 
 ## Context
 
-ocx verifies signatures on a fetch. Verification attaches only where the
-operator's configuration asks for it: a `[[trust.policy]]` table, or a
-per-registry `signatures` setting (`off`, `if_declared`, `required`) in a
-`config.toml`. A project's own `ocx.toml` is never consulted for either. Two
-ambient environment variables can weaken what a build verifies or accepts:
+ocx verifies signatures on a fetch. Verification attaches under a
+`[[trust.policy]]` table of a `config.toml`, or under the publishers the index
+lists for a package, which a per-registry `signatures` setting (`off`,
+`if_declared`, `required`) governs. A project's own `ocx.toml` is never
+consulted for either. Publishers count only from a committed copy of the
+package root, and a fetch runs in a scratch `OCX_HOME` that holds none, so a
+fetch that names a digest or reads a lock verifies nothing by default
+(`docs/concepts/trust-and-config.md`, § What a fetch verifies). Two ambient
+environment variables can weaken what a build verifies or accepts:
 
-- `OCX_NO_VERIFY` turns signature verification off. A system config that
-  requires signatures refuses it with exit 81 (`no_verify_refused`).
+- `OCX_NO_VERIFY` turns signature verification off, for the packages of every
+  registry and for the signed index catalog. Only a `signatures = "required"`
+  that the system config locks for a registry refuses it, with exit 81
+  (`no_verify_refused`).
 - `OCX_ALLOW_YANKED` admits yanked releases. It is read from the environment
   alone, with no flag and no project-file setting.
 
@@ -168,11 +174,11 @@ to whoever wrote the dependency.
 
 The attribute is `allow_unverified` (default `False`), not `verify` (default
 `True`). rules_ocx cannot enable verification, because ocx attaches it only
-under operator configuration, so a `verify = True` attribute would read as a
-guarantee it cannot make. `allow_unverified` states what is true and pairs with
+under an operator `[[trust.policy]]` or the publishers an index lists, so a
+`verify = True` attribute would read as a guarantee it cannot make. `allow_unverified` states what is true and pairs with
 `allow_yanked` as two default-off weakening opt-ins. With the defaults the tag
-declines to disable verification; on a machine whose config requests none it
-changes nothing.
+declines to disable verification; where nothing asks for verification, a
+fetch of a lock or a digest included, it changes nothing.
 
 A non-root or duplicate `ocx.policy` tag `fail()`s before any repository is
 declared. This departs from the ecosystem majority and follows the sibling
@@ -192,9 +198,10 @@ in one of four classes:
 - *explicit*: never read from the environment; written from the resolved
   policy (`OCX_NO_VERIFY`, `OCX_ALLOW_YANKED`).
 - *pinned*: a fixed value on every invocation (`OCX_PROJECT` empty, `OCX_QUIET`
-  `0`, `OCX_NO_PROJECT` `1`, `OCX_NO_CONFIG_REFRESH` `1`). `OCX_QUIET=0` keeps
-  the report that the manifest parse surface depends on. A new ocx variable is
-  one row plus its class.
+  `0`, `OCX_NO_PROJECT` `1`, `OCX_NO_CONFIG_REFRESH` `1`). `OCX_QUIET=0` shadows
+  an ambient value that would drop the stdout report; the one report rules_ocx
+  reads from stdout is `ocx version` (the local-binary check), and the manifest
+  is a file. A new ocx variable is one row plus its class.
 
 `no_config` blanks the rows flagged hermetic (`OCX_CONFIG`) because
 `OCX_NO_CONFIG=1` alone does not prune an inherited `OCX_CONFIG`; the `config`
@@ -238,8 +245,10 @@ extension watches no ambient config (invariant 3).
 
 Verification stays entirely inside ocx. rules_ocx passes variables and maps the
 resulting exit codes to hints; it never touches Sigstore, TUF or Rekor.
-`allow_unverified` applies to every package of the build and is offered by a
-hint only last, after the fix.
+`allow_unverified` applies to every registry of the build. It turns off the
+signature check of every package, every refusal that check raises and the
+signature check of the index catalog, and a hint offers it only last, after the
+fix.
 
 Bootstrap mirror knobs (`OCX_INSTALL_DIST_URL`, `OCX_INSTALL_MIRROR_URL`) stay
 env-only. They are site settings, a corporate mirror is per machine and not per
@@ -268,12 +277,15 @@ env-only. They are site settings, a corporate mirror is per machine and not per
 - `ocx.policy()` with defaults does not enable verification; it refuses to
   disable it. This is inherent to ocx's design and is stated in the attribute
   doc.
-- `no_config = True` prunes the discovered tiers, where a user's
-  `[[trust.policy]]` lives. Unless the `config` file or a system config carries
-  one, verification is off whatever `allow_unverified` says. This is documented,
-  not refused: the defaults would otherwise break every `no_config` user.
-- `allow_unverified` is all or nothing for the build. A system config that
-  requires signatures refuses it (81).
+- `no_config = True` prunes the user, home and managed tiers, where a user's
+  `[[trust.policy]]` or `signatures` setting lives, and keeps the sections the
+  system config locks and the `config` file. A build that relies on a policy
+  puts it in the `config` file. `no_config` does not switch verification
+  off: the default `signatures` rule, a locked system section and the `config`
+  file still apply.
+- `allow_unverified` is all or nothing for the build. A `signatures =
+  "required"` that the system config locks for a registry refuses it (81). A
+  locked `[[trust.policy]]` and a locked `index_signature` do not.
 - A fact computed under `allow_unverified` decides only the tool names, because
   verification runs at every set fetch and the fact key does not cover the
   policy.

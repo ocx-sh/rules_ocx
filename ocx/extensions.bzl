@@ -75,7 +75,11 @@ _project = tag_class(
             doc = "An ocx site config.toml (mirrors, registries) layered over the " +
                   "host's discovered config — not the project ocx.toml; sets OCX_CONFIG for " +
                   "every invocation, overriding an ambient one, and is watched. A " +
-                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. The path may " +
+                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root, and a " +
+                  "`[[trust.policy]]` in it verifies every fetch of the declaration, which is " +
+                  "where a build that relies on a policy puts it. Bazel watches this file and " +
+                  "nothing it points at, so prefer the inline forms `trusted_root_json`, " +
+                  "`extra_ca_certs_pem` and `key_pem` over their path forms. The path may " +
                   "not contain the OCX_CONFIG list separator (`:`, `;` on Windows), and an ambient " +
                   "OCX_CONFIG entry is split on it without quote handling. Combine with " +
                   "no_config for a hermetic configuration.",
@@ -87,9 +91,11 @@ _project = tag_class(
         "no_config": attr.bool(
             default = False,
             doc = "Reach for it when a corporate managed config must not reach the build: " +
-                  "ignores the host's discovered tiers (the user config, " +
-                  "$OCX_HOME/config.toml) and the managed-config snapshot, still loads " +
-                  "the system config (the sections it locks apply), and opts out of the " +
+                  "drops the host's discovered tiers (the user config, " +
+                  "$OCX_HOME/config.toml) and the managed-config snapshot, with any " +
+                  "`[[trust.policy]]` or `signatures` setting they carry, still loads " +
+                  "the system config (the sections it locks apply) and the `config` file " +
+                  "(put a policy the build relies on there), and opts out of the " +
                   "exit-78 gate a required-but-unsynced managed config raises.",
         ),
         "ocx_lock": attr.label(
@@ -128,7 +134,11 @@ _package = tag_class(
             doc = "An ocx site config.toml (mirrors, registries) layered over the " +
                   "host's discovered config — not the project ocx.toml; sets OCX_CONFIG for " +
                   "every invocation, overriding an ambient one, and is watched. A " +
-                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. The path may " +
+                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root, and a " +
+                  "`[[trust.policy]]` in it verifies every fetch of the declaration, which is " +
+                  "where a build that relies on a policy puts it. Bazel watches this file and " +
+                  "nothing it points at, so prefer the inline forms `trusted_root_json`, " +
+                  "`extra_ca_certs_pem` and `key_pem` over their path forms. The path may " +
                   "not contain the OCX_CONFIG list separator (`:`, `;` on Windows), and an ambient " +
                   "OCX_CONFIG entry is split on it without quote handling. Combine with " +
                   "no_config for a hermetic configuration.",
@@ -141,9 +151,11 @@ _package = tag_class(
         "no_config": attr.bool(
             default = False,
             doc = "Reach for it when a corporate managed config must not reach the build: " +
-                  "ignores the host's discovered tiers (the user config, " +
-                  "$OCX_HOME/config.toml) and the managed-config snapshot, still loads " +
-                  "the system config (the sections it locks apply), and opts out of the " +
+                  "drops the host's discovered tiers (the user config, " +
+                  "$OCX_HOME/config.toml) and the managed-config snapshot, with any " +
+                  "`[[trust.policy]]` or `signatures` setting they carry, still loads " +
+                  "the system config (the sections it locks apply) and the `config` file " +
+                  "(put a policy the build relies on there), and opts out of the " +
                   "exit-78 gate a required-but-unsynced managed config raises.",
         ),
         "package": attr.string(

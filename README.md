@@ -146,14 +146,20 @@ are never read from the environment. They are written on every invocation, so
 an exported value cannot switch verification off or let a yanked package through.
 Ask for either explicitly with `ocx.policy(...)` below.
 
-`OCX_MIRRORS` and `OCX_INSECURE_REGISTRIES` redirect the transport. Pin
-digests (`ocx.lock`, or an `@sha256:` reference) to close that.
+`OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and `OCX_EXTRA_CA_CERTS` redirect or
+weaken the transport. So do the variables no table lists, which `ocx` inherits
+from the Bazel process: the proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`,
+`ALL_PROXY`, `NO_PROXY` and their lower-case spellings) change the route of a
+fetch, and on Linux `SSL_CERT_FILE` and `SSL_CERT_DIR` change the host trust
+store `ocx` reads. A change to one does not refetch, because Bazel does not
+know it. Pin digests (`ocx.lock`, or an `@sha256:` reference) to close that.
 
 `OCX_PROJECT`, `OCX_QUIET`, `OCX_NO_PROJECT`
 and `OCX_NO_CONFIG_REFRESH` are
 deliberately *not* passed through. Each carries a fixed value on every
-invocation. Project context comes from the explicit `--project` flag, and
-`--quiet` would suppress the JSON reports the rules parse. `OCX_NO_PROJECT`
+invocation. Project context comes from the explicit `--project` flag. An
+ambient `OCX_QUIET` would drop the stdout report, and the one report rules_ocx
+reads from stdout is the `ocx version` of a local binary. `OCX_NO_PROJECT`
 closes the directory walk a fetch would otherwise run from Bazel's own working
 directory.
 
@@ -173,18 +179,56 @@ ocx.policy(
 ```
 
 With no tag the defaults apply and nothing is loosened. The tag cannot *enable*
-verification. ocx attaches it on a fetch under an operator `[[trust.policy]]`
-that covers a package, or through the `signatures` setting of a registry
-(`if_declared`, the default, verifies a package whose index lists publishers;
-`required` refuses one that lists none; `off` skips the check), so these attrs
-can only decline to switch it off. `allow_unverified` applies to every package
-of the build, and a system config that sets `signatures` for a registry refuses
-it with exit 81. A non-root or duplicate tag fails the build before any
+verification. A non-root or duplicate tag fails the build before any
 repository is declared.
 
 Root-only governs the **tag**. The same two attrs also sit on the public
 `ocx_set_repo` rule in `//ocx:defs.bzl`. A module that declares that rule
 directly, instead of going through this extension, sets its own posture.
+
+`allow_unverified` writes `OCX_NO_VERIFY=1` on every `ocx` call. For every
+registry of the build it turns off the signature check of every package (the
+publishers an index lists and every `[[trust.policy]]`), every refusal that
+check raises (`signatures = "required"` included, unless the system config locks
+it) and the signature check of the index catalog (an `index_signature =
+"enforce"` refusal included). One setting stops it. A system config that sets
+`signatures = "required"` for a registry makes `ocx` refuse it with exit 81
+(`no_verify_refused`). Only the value `required` counts, and only from the
+system config, where `ocx` locks it. The same value in a user, `$OCX_HOME` or
+`OCX_CONFIG` file is not locked, so `allow_unverified` overrides it. A locked
+`[[trust.policy]]` and a locked `index_signature` do not stop it.
+
+### What a fetch verifies
+
+`ocx` verifies a package under a `[[trust.policy]]` whose `scope` covers it, or
+under the publishers the index lists for it, which the registry's `signatures`
+setting governs (`if_declared`, the default, checks a package that lists
+publishers; `required` refuses one that lists none; `off` skips the check). The
+publishers count only from a committed copy of the package root, and a request
+that names a digest reads that copy alone. A fetch runs in a scratch
+`OCX_HOME` that holds none, so by kind:
+
+- `project` and `package` with a digest: the default verifies nothing, and
+  `required` refuses every package with exit 81.
+- `package` with a tag: the extension checks the publishers once, when it
+  resolves the tag. The set fetch names the digest and does not, so `required`
+  refuses it with exit 81.
+- `package` with `index`: the roots committed in the snapshot count. The default
+  checks a package whose root lists publishers, and `required` refuses one whose
+  root lists none.
+
+A `[[trust.policy]]` verifies every kind. Put it in the file `config` names, and
+add `no_config = True` so that no user or home config supplies a policy beside it:
+
+```toml
+# ocx-config.toml, named by config = "//:ocx-config.toml"
+[[trust.policy]]
+scope = "ocx.sh/acme/*"
+signers = [{ kind = "key", key_pem = "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n" }]
+```
+
+[Trust and config](docs/concepts/trust-and-config.md#what-a-fetch-verifies)
+holds the table and the exit codes.
 
 ## Managed config
 
@@ -223,10 +267,12 @@ ocx.project(
 
 `config` sets `OCX_CONFIG` and overrides an ambient one. `no_config` sets
 `OCX_NO_CONFIG=1`, which drops the user, `$OCX_HOME` and managed tiers and
-every section of the system config that it does not lock. It keeps an explicit
-`config`, and it blanks an ambient `OCX_CONFIG`. Together the two attrs are the
-hermetic pattern: the build reads the file you committed, plus whatever the
-system config locks.
+every section of the system config that it does not lock. A `[[trust.policy]]`
+or `signatures` setting in a dropped tier goes with it. `no_config` keeps an
+explicit `config`, and it blanks an ambient `OCX_CONFIG`. Together the two attrs
+are the hermetic pattern: the build reads the file you committed, plus whatever
+the system config locks. A build that relies on a policy puts it in the `config`
+file.
 
 **Pinning a Sigstore trusted root.** ocx takes the trusted root of a verifying
 fetch from a `[sigstore."<fulcio host>"]` table in its config tiers. Every fetch
@@ -239,13 +285,15 @@ file never exists. A build pins the root in the file `config` names:
 trusted_root_json = '''{ ...the trusted-root document... }'''
 ```
 
-The table supplies the root. Verification still needs a `[[trust.policy]]` or a
-`signatures` setting, and the same `config` file can carry either. `config`
-reaches ocx by path, not as a copy, so `trusted_root = "trusted-root.json"`
-resolves against the directory of that config file, and Bazel watches only the
-config file: an edit to a root kept beside it does not refetch.
-`trusted_root_json` inlines the document, so the one watched file carries it. A
-table the system config locks wins over `config`.
+The table supplies the root, which a keyless signer needs and a key signer does
+not. `config` reaches ocx by path, not as a copy, so
+`trusted_root = "trusted-root.json"` resolves against the directory of that
+config file, and Bazel watches only the config file: an edit to a root kept
+beside it does not refetch. The same holds for any file a watched config file
+points at, whichever tier names it: the path form of `extra_ca_certs` and the
+`key` file of a `[[trust.policy]]` signer. Use the inline forms
+`trusted_root_json`, `extra_ca_certs_pem` and `key_pem`, so that one watched
+file carries the document. A table the system config locks wins over `config`.
 
 **Managed config in CI**: a `[managed]` source that is required (the default)
 exits **78 on every ocx command** while no snapshot is synced. A fetch's scratch

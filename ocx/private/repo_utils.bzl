@@ -332,19 +332,26 @@ CONFIG_ATTRS = {
         doc = "An ocx site config.toml (mirrors, registries) layered over the " +
               "host's discovered config — not the project ocx.toml. Sets OCX_CONFIG for " +
               "every invocation, overriding an ambient one, and the file is watched. " +
-              "A `[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. " +
+              "A `[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root, and a " +
+              "`[[trust.policy]]` in it verifies every fetch of the declaration, which is " +
+              "where a build that relies on a policy puts it. Bazel watches this file and " +
+              "nothing it points at, so prefer the inline forms `trusted_root_json`, " +
+              "`extra_ca_certs_pem` and `key_pem` over their path forms. " +
               "The path may not contain the OCX_CONFIG list separator (`:`, `;` on Windows), " +
               "and an ambient OCX_CONFIG entry is split on it without quote handling. " +
               "Combine with no_config for a hermetic configuration.",
     ),
     "no_config": attr.bool(
         default = False,
-        doc = "Ignore the host's discovered config tiers (the user config, " +
-              "$OCX_HOME/config.toml) and the managed-config snapshot — sets OCX_NO_CONFIG=1, " +
+        doc = "Drop the host's discovered config tiers (the user config, " +
+              "$OCX_HOME/config.toml) and the managed-config snapshot, together with any " +
+              "`[[trust.policy]]` or `signatures` setting they carry — sets OCX_NO_CONFIG=1, " +
               "and blanks an ambient OCX_CONFIG, which OCX_NO_CONFIG alone does not " +
               "prune. The system config is still loaded, so the sections it locks " +
-              "still apply (and are still watched), and so does the `config` attr. Use this when a corporate managed config " +
-              "must not reach the build; it also opts out of the exit-78 gate a " +
+              "still apply (and are still watched), and so does the `config` attr: a build " +
+              "that relies on a policy puts it in the `config` file. Verification stays " +
+              "on whatever the remaining tiers ask for. Use this when a corporate managed " +
+              "config must not reach the build; it also opts out of the exit-78 gate a " +
               "required-but-unsynced managed config raises.",
     ),
 }
@@ -358,16 +365,21 @@ POLICY_ATTRS = {
     "allow_unverified": attr.bool(
         default = False,
         doc = "When true, sets OCX_NO_VERIFY=1 for every invocation — ocx's own documented " +
-              "equivalent of `--no-verify`, so no verify flag is ever put on an argv and " +
-              "no package of the build is verified. " +
+              "equivalent of `--no-verify`, so no verify flag is ever put on an argv. For " +
+              "every registry of the build it turns off the signature check of every " +
+              "package (the publishers an index lists and every `[[trust.policy]]`), every " +
+              "refusal that check raises (a publisher mismatch, and `signatures = " +
+              "\"required\"` unless the system config locks it) and the signature check of " +
+              "the index catalog (an `index_signature = \"enforce\"` refusal included). A " +
+              "config layer or patch rule set has no opt-out. " +
               "When false, OCX_NO_VERIFY=0 is written anyway, so an " +
               "ambient value cannot switch verification off. It cannot switch verification " +
-              "*on*: ocx attaches that only under a `[[trust.policy]]` or a registry " +
-              "`signatures` setting in an operator config, so this attr can only decline to " +
-              "disable it — and `no_config = True` prunes every discovered tier except what " +
-              "the system config locks, so there is then nothing to decline unless a locked " +
-              "system policy applies. A system config that requires signatures refuses " +
-              "OCX_NO_VERIFY (exit 81).",
+              "*on*: a fetch verifies under a `[[trust.policy]]` of the config, or under " +
+              "the publishers the index lists for a package, and a request that names a " +
+              "digest reads those from a committed copy of the package root, which the " +
+              "scratch OCX_HOME of a fetch lacks. One setting refuses this attr: a " +
+              "`signatures = \"required\"` that the system config locks for a registry " +
+              "(exit 81). A locked `[[trust.policy]]` or `index_signature` does not.",
     ),
     "allow_yanked": attr.bool(
         default = False,

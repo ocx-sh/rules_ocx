@@ -360,7 +360,7 @@ Platforms: `examples/cross_platform:manifest_runfiles_test` runs without a runfi
 
 ### Decided points
 
-1. **How far a pin in `MODULE.bazel.lock` is trusted.** A pin is trusted like an `ocx.lock` pin. At build, the set's digest vendor runs the committed and operator policies (signature verification attached under an operator `[[trust.policy]]` or a per-registry `signatures` setting), and the publisher checks from the index run at resolve (a miss or an update). The pin rule limits a tampered pin to another digest of the declared repository. It needs no further ocx requirement.
+1. **How far a pin in `MODULE.bazel.lock` is trusted.** A pin is trusted like an `ocx.lock` pin. At build, the set's digest vendor runs the operator `[[trust.policy]]` of the config, and it reads no publishers from the index: a request that names a digest reads them from a committed copy of the package root, which a scratch `OCX_HOME` lacks. The publisher check of a `tag` declaration runs once, in the extension, when it resolves the tag (a miss or an update). The pin rule limits a tampered pin to another digest of the declared repository. It needs no further ocx requirement.
 
 ## Links
 

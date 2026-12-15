@@ -101,10 +101,22 @@ newer only.
   `[[trust.policy]]` of the config covers it or when the registry's
   `signatures` setting (`if_declared`, the default: the publishers the package
   declares in the index; `required`: refuse a package that declares none; `off`)
-  asks for it. `allow_unverified` skips all of it, for every package of the
-  build, and a system config that requires signatures refuses it (exit 81).
-  `no_config = True` drops the user, home and managed tiers that would carry a
-  policy or setting but keeps what the system config locks.
+  asks for it. The publishers count only from a committed copy of the package
+  root, which a fetch's scratch `OCX_HOME` lacks: a digest-pinned request (every
+  `project`, `pinned` and `tag` set fetch) verifies nothing by default, and
+  `required` refuses it (exit 81); the `tag` fact run and an `index` snapshot
+  read the publishers. A `[[trust.policy]]` in the `config` file verifies every
+  kind. `allow_unverified` writes `OCX_NO_VERIFY=1` on every call: for every
+  registry of the build it turns off the signature check of every package
+  (publishers and `[[trust.policy]]`), the refusals that check raises and the
+  signed index-catalog check (`index_signature = "enforce"` included). Only a
+  `signatures = "required"` that the system config locks for a registry refuses
+  it (exit 81, `no_verify_refused`); a locked `[[trust.policy]]` or
+  `index_signature` does not, and a document (config layer, patch rule set) has
+  no opt-out. `no_config = True` drops the user, home and managed tiers, a
+  policy or setting there included, and keeps the sections the system config
+  locks and the `config` file, so a build that relies on a policy puts it in
+  `config`.
 
 ## Invariants — do not violate
 
@@ -264,8 +276,12 @@ newer only.
   must reach it, and any difference
   they cause in the tool list is caught by the set repository's cross-check.
   `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and `OCX_EXTRA_CA_CERTS` can weaken
-  transport; digest-pinned references and a locked system config are the
-  mitigation.
+  transport; so can the variables the table does not list, which ocx inherits
+  from the Bazel process: the proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`, lower-case spellings too) change routing, and on
+  Linux `SSL_CERT_FILE` / `SSL_CERT_DIR` change the host trust store. Bazel does
+  not know them, so a change does not refetch. Digest-pinned references and a
+  locked system config are the mitigation.
 - **Sigstore trusted root.** The verification attached to `vendor` (and
   `install`, `pull`) takes its root from a `[sigstore."<host>"]` table of the
   config tiers, then the convention file `$OCX_HOME/sigstore/trusted-root.json`
@@ -275,7 +291,11 @@ newer only.
   so rules_ocx has no attr or row for it. A build pins a root in the `config`
   file (`trusted_root_json`, or a `trusted_root` path that resolves against that
   file's directory: `config` reaches ocx by path, not as a copy, and only the
-  config file is watched). An ambient `OCX_CONFIG` or user config can supply a
+  config file is watched). Any file a watched config file points at is
+  unwatched whichever tier names it: a `trusted_root`, the path form of
+  `extra_ca_certs` and the `key` file of a `[[trust.policy]]` signer; the inline
+  forms `trusted_root_json`, `extra_ca_certs_pem` and `key_pem` keep the content
+  in the watched file. An ambient `OCX_CONFIG` or user config can supply a
   table too; `no_config = True` with a `config` that carries it closes that.
   A table the system config locks wins over `config`.
 

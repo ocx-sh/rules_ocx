@@ -38,6 +38,11 @@ The repository rules read these ten variables from the environment of the Bazel 
 | `OCX_MANAGED_CONFIG` | OCI reference that overrides the `[managed]` source. |
 
 `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and `OCX_EXTRA_CA_CERTS` can weaken transport.
+
+Variables that no table lists do the same, because `ocx` inherits the environment of the Bazel process.
+`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` and their lower-case spellings change the route of a fetch.
+On Linux, `SSL_CERT_FILE` and `SSL_CERT_DIR` change which host trust store `ocx` reads.
+A change to one does not refetch, because Bazel does not know it.
 Pin digests with `ocx.lock` or an `@sha256:` reference to close that.
 
 Registry credentials, `OCX_AUTH_<REGISTRY>_{TYPE,USER,TOKEN}`, are not in the table.
@@ -49,7 +54,7 @@ Bazel cannot enumerate them, so run `bazel fetch --force` after a change.
 | Variable | Attribute | Effect |
 | --- | --- | --- |
 | `OCX_CONFIG` | `config` | List of config files, separated like `PATH` (`:` on Unix, `;` on Windows). The attribute replaces an ambient value. |
-| `OCX_NO_CONFIG` | `no_config` | Skip the discovered config tiers. The attribute turns it on, and it blanks an ambient `OCX_CONFIG`. |
+| `OCX_NO_CONFIG` | `no_config` | Drop the user, `$OCX_HOME` and managed tiers, a policy there included. The system file's locked sections and the `config` file stay. The attribute turns it on, and it blanks an ambient `OCX_CONFIG`. |
 
 Every entry of `OCX_CONFIG` must be an absolute path, and each one is watched.
 A relative value is refused, because a repository rule runs from Bazel's own working directory and cannot watch it.
@@ -61,14 +66,14 @@ Pin one in a `[sigstore."<fulcio host>"]` table of the file the `config` attribu
 
 | Variable | Why |
 | --- | --- |
-| `OCX_NO_VERIFY`, `OCX_ALLOW_YANKED` | Written on every call from [`ocx.policy`](../concepts/trust-and-config.md), `1` or `0`. An exported value changes nothing. |
+| `OCX_NO_VERIFY`, `OCX_ALLOW_YANKED` | Written on every call from [`ocx.policy`](../concepts/trust-and-config.md#the-posture-tag), `1` or `0`. An exported value changes nothing. |
 
 ## Pinned: a fixed value on every call
 
 | Variable | Value | Why |
 | --- | --- | --- |
 | `OCX_PROJECT` | empty | Project context comes from the explicit `--project` flag. |
-| `OCX_QUIET` | `0` | `--quiet` would suppress the JSON reports the rules parse. |
+| `OCX_QUIET` | `0` | An ambient value would drop the stdout report. The one report the rules read from stdout is the `ocx version` of a local binary. |
 | `OCX_NO_PROJECT` | `1` | A fetch cannot walk directories from Bazel's working directory. |
 | `OCX_NO_CONFIG_REFRESH` | `1` | No background managed-config refresh runs inside a fetch. |
 
