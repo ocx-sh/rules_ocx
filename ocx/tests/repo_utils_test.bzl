@@ -13,6 +13,7 @@ load(
     "ambient_config_paths",
     "is_absolute_path",
     "make_ocx_env",
+    "path_list_entry_error",
     "run_ocx",
     "truthy",
 )
@@ -179,6 +180,12 @@ def _make_ocx_env_test_impl(ctx):
     # because nothing reads it.
     replaced = _env_ctx(env = _AMBIENT, config = "/w/cfg.toml")
     asserts.equals(env, "/w/cfg.toml", make_ocx_env(replaced, host).env["OCX_CONFIG"])
+
+    # The separator is the host's: `:` is a drive letter on Windows and `;` is
+    # an ordinary character in a Unix path.
+    asserts.equals(env, "/w/a;b.toml", make_ocx_env(_env_ctx(config = "/w/a;b.toml"), host).env["OCX_CONFIG"])
+    asserts.equals(env, "", path_list_entry_error("OCX_CONFIG", "config", "C:\\w\\cfg.toml", True))
+    asserts.true(env, path_list_entry_error("OCX_CONFIG", "config", "C:\\w\\a;b.toml", True), "`;` splits on Windows")
     asserts.true(env, "/w/cfg.toml" in replaced.watched, "the attr config is not watched")
     asserts.false(env, "/site/config.toml" in replaced.watched, "the shadowed ambient config is still watched")
 
@@ -315,6 +322,11 @@ _GUARD_CASES = {
     # unwatchable, so it is refused rather than silently left unwatched.
     "relative_translucent_path": "must be an absolute path",
     "relative_config_list_entry": "must be an absolute path",
+    # ocx splits OCX_CONFIG on the list separator, so a `config` path that holds
+    # one would reach it as two files. The fragment is the message's own words,
+    # which the case's call site does not spell.
+    "config_attr_separator_unix": "path list: ocx would read it as two files",
+    "config_attr_separator_windows": "path list: ocx would read it as two files",
     # The sysexits a verifying fetch or a config load raises. Each case scripts a
     # trailing 0 that is reached only on a retry, so the same target proves the
     # hint text *and* that _RETRYABLE did not grow: auto-retrying 82 would cost
@@ -340,6 +352,10 @@ def _guard_impl(ctx):
             _env_ctx(env = {"OCX_HOME": "/home/u/.ocx", "OCX_CONFIG": "/a/one.toml:two.toml"}),
             host_info("linux", "amd64"),
         )
+    elif case == "config_attr_separator_unix":
+        make_ocx_env(_env_ctx(config = "/w/a:b.toml"), host_info("linux", "amd64"))
+    elif case == "config_attr_separator_windows":
+        make_ocx_env(_env_ctx(config = "/w/a;b.toml"), host_info("windows", "amd64"))
     else:
         fail("test bug: unknown guard case '{}'".format(case))
     return []

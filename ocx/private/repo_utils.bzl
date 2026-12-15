@@ -333,6 +333,8 @@ CONFIG_ATTRS = {
               "host's discovered config — not the project ocx.toml. Sets OCX_CONFIG for " +
               "every invocation, overriding an ambient one, and the file is watched. " +
               "A `[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. " +
+              "The path may not contain the OCX_CONFIG list separator (`:`, `;` on Windows), " +
+              "and an ambient OCX_CONFIG entry is split on it without quote handling. " +
               "Combine with no_config for a hermetic configuration.",
     ),
     "no_config": attr.bool(
@@ -468,6 +470,42 @@ RELATIVE_ENV_PATH_MSG = ("rules_ocx: {} must be an absolute path, got '{}' — a
                          "file than it does in your shell and Bazel cannot watch it. Export an " +
                          "absolute path, or set the `{}` attr.")
 
+# An OCX_CONFIG value is a path list split like `PATH` (std::env::split_paths: `:`
+# on Unix, `;` on Windows), so a `config` path holding the separator would reach
+# ocx as two files. The ambient value is split the same way, without ocx's
+# Windows quote handling: no quote-aware split here.
+CONFIG_SEPARATOR_MSG = ("rules_ocx: the `{attr}` attribute resolves to '{path}', which contains '{sep}', " +
+                        "the separator of the {key} path list: ocx would read it as two files. " +
+                        "Move the file to a path without it.")
+
+def path_list_separator(is_windows):
+    """The separator of a `PATH`-style list on the host.
+
+    Args:
+        is_windows: host flag (from host_info()).
+
+    Returns:
+        ";" on Windows, ":" elsewhere.
+    """
+    return ";" if is_windows else ":"
+
+def path_list_entry_error(key, attr, path, is_windows):
+    """The refusal of a path that ocx would split when it is written into a path-list variable (pure).
+
+    Args:
+        key: the variable, for the message.
+        attr: the attribute the path comes from, for the message.
+        path: the resolved absolute path.
+        is_windows: host flag (from host_info()).
+
+    Returns:
+        error string, "" when the path survives the split whole.
+    """
+    sep = path_list_separator(is_windows)
+    if sep in path:
+        return CONFIG_SEPARATOR_MSG.format(attr = attr, path = path, sep = sep, key = key)
+    return ""
+
 def make_ocx_env(ctx, host):
     """Assembles the environment for ocx invocations from this repo rule.
 
@@ -536,10 +574,13 @@ def make_ocx_env(ctx, host):
             if row.path:
                 ctx.watch(override)
                 env[key] = str(ctx.path(override))
+                err = path_list_entry_error(key, row.attr, env[key], host.is_windows) if row.path_list else ""
+                if err:
+                    fail(err)
             else:
                 env[key] = "1"
         elif row.path and env.get(key, ""):
-            for entry in env[key].split(";" if host.is_windows else ":") if row.path_list else [env[key]]:
+            for entry in env[key].split(path_list_separator(host.is_windows)) if row.path_list else [env[key]]:
                 # An empty entry is skipped, as ocx skips it.
                 if not entry:
                     continue

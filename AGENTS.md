@@ -246,7 +246,9 @@ newer only.
     `OCX_EXTRA_CA_CERTS`.
   - *translucent* (2, ambient unless a tag attr overrides): `OCX_CONFIG` (attr
     `config`; an ambient value is a path list, `:` on Unix and `;` on Windows,
-    each entry absolute and watched) and `OCX_NO_CONFIG` (attr `no_config`).
+    split without quote handling, each entry absolute and watched; the attr's
+    path is refused when it holds the separator, which ocx would read as two
+    files) and `OCX_NO_CONFIG` (attr `no_config`).
   - *explicit* (2, never read from the environment, always written from the
     resolved `ocx.policy()`): `OCX_NO_VERIFY`, `OCX_ALLOW_YANKED`.
   - *pinned* (4, a fixed value on every call): `OCX_PROJECT` (empty),

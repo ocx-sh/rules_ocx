@@ -23,7 +23,7 @@ load("//ocx/private:download.bzl", "fetch_ocx_binary", "ocx_download")
 load("//ocx/private:facts.bzl", "declaration_kind", "fact_decode", "fact_hit", "fact_key", "fact_value", "manifest_env", "pinned_identifier", "resolve_args", "result_lines", "root_digest", "same_index_check", "snapshot_inputs", "update_names", "update_warning")
 load("//ocx/private:hub.bzl", "hub_platform_error", "ocx_hub_repo")
 load("//ocx/private:platforms.bzl", "host_info", "platform_constraints", "slug")
-load("//ocx/private:repo_utils.bzl", "POLICY_ATTRS", "policy_kwargs", "resolve_policy", "run_ocx")
+load("//ocx/private:repo_utils.bzl", "POLICY_ATTRS", "path_list_entry_error", "policy_kwargs", "resolve_policy", "run_ocx")
 load("//ocx/private:set_repo.bzl", "manifest_only_hint", "ocx_set_repo", "vendor_args")
 load("//ocx/private:update_repo.bzl", "has_update_target", "ocx_update_repo")
 load("//ocx/private:vendor_manifest.bzl", "parse_manifest", "tag_name_error")
@@ -75,7 +75,9 @@ _project = tag_class(
             doc = "An ocx site config.toml (mirrors, registries) layered over the " +
                   "host's discovered config — not the project ocx.toml; sets OCX_CONFIG for " +
                   "every invocation, overriding an ambient one, and is watched. A " +
-                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. Combine with " +
+                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. The path may " +
+                  "not contain the OCX_CONFIG list separator (`:`, `;` on Windows), and an ambient " +
+                  "OCX_CONFIG entry is split on it without quote handling. Combine with " +
                   "no_config for a hermetic configuration.",
         ),
         "groups": attr.string_list(
@@ -126,7 +128,9 @@ _package = tag_class(
             doc = "An ocx site config.toml (mirrors, registries) layered over the " +
                   "host's discovered config — not the project ocx.toml; sets OCX_CONFIG for " +
                   "every invocation, overriding an ambient one, and is watched. A " +
-                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. Combine with " +
+                  "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root. The path may " +
+                  "not contain the OCX_CONFIG list separator (`:`, `;` on Windows), and an ambient " +
+                  "OCX_CONFIG entry is split on it without quote handling. Combine with " +
                   "no_config for a hermetic configuration.",
         ),
         "index": attr.label(
@@ -230,6 +234,9 @@ def _resolve(mctx, binary, host, policy, tier, kind, tag, lock_text, attempt = "
         project = str(mctx.path(work + "/project/ocx.toml"))
     index = getattr(tag, "index", None)  # the project tag has none
     config = str(mctx.path(tag.config)) if tag.config else ""
+    err = path_list_entry_error("OCX_CONFIG", "config", config, host.is_windows)
+    if err:
+        fail(err)
 
     if not tag.platforms:
         fail(hub_platform_error([]))
