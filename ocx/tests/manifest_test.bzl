@@ -164,7 +164,7 @@ def _local_binary_version_test_impl(ctx):
     asserts.true(env, "no output on stderr" in local_binary_version_error(2, "", " \n"))
 
     # A lone integer or a date is not a version.
-    for out in ["ocx built 2026-11-26 0.5.0\n", "ocx 1\n", "2026-11-26\n"]:
+    for out in ["ocx built 2026-11-26 0.0.1\n", "ocx 1\n", "2026-11-26\n"]:
         got = local_binary_version_error(0, out, "")
         asserts.true(env, "did not report a version" in got or "OCX_INSTALL_BINARY is ocx" in got, got)
     asserts.false(env, _MALFORMED_FRAGMENT in below)
@@ -172,8 +172,8 @@ def _local_binary_version_test_impl(ctx):
 
 # The shipped default satisfies the floor, except in the one known state: the
 # default is still the last release without `ocx vendor` (none carries it yet).
-# Remove _KNOWN_PRE_VENDOR_DEFAULT when DEFAULT_OCX_VERSION moves to a release
-# that has `ocx vendor`.
+# Remove _KNOWN_PRE_VENDOR_DEFAULT when DEFAULT_OCX_VERSION is a release that
+# has `ocx vendor`.
 _KNOWN_PRE_VENDOR_DEFAULT = "0.6.6"
 
 def _default_satisfies_floor_test_impl(ctx):
@@ -182,8 +182,8 @@ def _default_satisfies_floor_test_impl(ctx):
         asserts.equals(env, "", min_version_error(DEFAULT_OCX_VERSION))
     return unittest.end(env)
 
-# Covers: C-014, S-009 — a self-verifying dist manifest name
-# <64 lowercase hex>.json yields its digest; every other name yields "".
+# A self-verifying dist manifest name <64 lowercase hex>.json yields its digest;
+# every other name yields "".
 def _manifest_sha256_test_impl(ctx):
     env = unittest.begin(ctx)
 

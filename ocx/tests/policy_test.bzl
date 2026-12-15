@@ -18,16 +18,16 @@ load(
     "resolve_policy",
 )
 
-# C-001: the four classes, and how many rows each carries. A count is what
+# The four classes, and how many rows each carries. A count is what
 # catches a row that silently changed class — the per-row assertions below
 # only see the row they are on.
 _CLASS_SIZES = {"site": 10, "translucent": 2, "explicit": 2, "pinned": 4}
 
-# C-001: the rows `no_config` blanks.
+# The rows `no_config` blanks.
 _HERMETIC = ["OCX_CONFIG"]
 
 def _env_classes_table_test_impl(ctx):
-    """C-001/C-004: one table, four classes, every row well-formed."""
+    """One table, four classes, every row well-formed."""
     env = unittest.begin(ctx)
     attrs = CONFIG_ATTRS.keys() + POLICY_ATTRS.keys()
     counts = {}
@@ -65,7 +65,7 @@ def _env_classes_table_test_impl(ctx):
     return unittest.end(env)
 
 def _policy_exports_test_impl(ctx):
-    """C-002: the weakening pair, always both keys — presence is the seal."""
+    """The weakening pair, always both keys — presence is the seal."""
     env = unittest.begin(ctx)
     asserts.equals(env, {"OCX_NO_VERIFY": "0", "OCX_ALLOW_YANKED": "0"}, policy_exports(False, False))
     asserts.equals(env, {"OCX_NO_VERIFY": "1", "OCX_ALLOW_YANKED": "0"}, policy_exports(True, False))
@@ -93,23 +93,23 @@ def _tag(module, is_root, allow_unverified = False, allow_yanked = False):
     )
 
 def _resolve_policy_test_impl(ctx):
-    """C-005/C-006: root-only, at most one, and the values it threads."""
+    """Root-only, at most one, and the values it threads."""
     env = unittest.begin(ctx)
 
-    # S-001: no tag at all is the common case, and its defaults are the safe
+    # No tag at all is the common case, and its defaults are the safe
     # ones — nothing is loosened and nothing is said about it.
     empty = resolve_policy([])
     asserts.equals(env, "", empty.error)
     asserts.equals(env, False, empty.allow_unverified)
     asserts.equals(env, False, empty.allow_yanked)
 
-    # S-002: the root's answer is threaded verbatim into every repo rule.
+    # The root's answer is threaded verbatim into every repo rule.
     one = resolve_policy([_tag("root", True, allow_unverified = True, allow_yanked = True)])
     asserts.equals(env, "", one.error)
     asserts.equals(env, True, one.allow_unverified)
     asserts.equals(env, True, one.allow_yanked)
 
-    # S-003: a dependency loosening the graph's trust posture stops the build
+    # A dependency loosening the graph's trust posture stops the build
     # rather than being silently dropped — and the message names it, because
     # the root cannot grep a module graph for a tag it never wrote. The
     # expected text comes from the constant, so this test cannot pass by
@@ -125,7 +125,7 @@ def _resolve_policy_test_impl(ctx):
         resolve_policy([_tag("first_dep", False), _tag("second_dep", False)]).error,
     )
 
-    # S-004: `mod.tags.policy` aggregates every use_extension() of a module,
+    # `mod.tags.policy` aggregates every use_extension() of a module,
     # so the root's dev and non-dev usages arrive as two instances of the same
     # module — two answers to a one-answer question.
     asserts.equals(
@@ -136,7 +136,7 @@ def _resolve_policy_test_impl(ctx):
     return unittest.end(env)
 
 def _policy_kwargs_test_impl(ctx):
-    """C-004/C-006: the resolved policy reaches every repo rule, whole.
+    """The resolved policy reaches every repo rule, whole.
 
     extensions.bzl splats this dict at every repository declaration that runs
     ocx, so a policy attr the dict forgets is an attr no repository ever

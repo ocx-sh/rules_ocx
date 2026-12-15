@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The OCX Authors
 
-"""The vendor manifest example of the system design, as text (parity-checked against the .json)."""
+"""A full `ocx vendor` manifest example, as text (parity-checked against the .json)."""
 
 visibility(["//ocx/tests"])
 

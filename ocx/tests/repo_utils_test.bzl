@@ -108,20 +108,20 @@ def _env_ctx(
 
 # The ambient environment the config tests steer: every channel `no_config`
 # has to close, plus one it must leave alone — and the hostile CI image an
-# ocx.policy() build has to be immune to (S-005).
+# ocx.policy() build has to be immune to.
 _AMBIENT = {
     "OCX_HOME": "/home/u/.ocx",
     "OCX_CONFIG": "/site/config.toml",
     "OCX_MIRRORS": "https://mirror.example",
-    # The two weakening knobs, exported three layers up in a CI image, and the
-    # project-walk selector a parent `ocx exec` leaks into its children.
+    # The two weakening knobs, exported three layers up in a CI image, and an
+    # ambient OCX_NO_PROJECT=0 that the pinned "1" has to override.
     "OCX_NO_VERIFY": "1",
     "OCX_ALLOW_YANKED": "1",
     "OCX_NO_PROJECT": "0",
 }
 
 def _make_ocx_env_test_impl(ctx):
-    """F4/F5: what the fetch-time environment blanks, neutralizes and forwards."""
+    """What the fetch-time environment blanks, neutralizes and forwards."""
     env = unittest.begin(ctx)
     host = host_info("linux", "amd64")
 
@@ -140,14 +140,14 @@ def _make_ocx_env_test_impl(ctx):
     # otherwise run from the fetch directory. An ambient "0" reopens it.
     asserts.equals(env, "1", ambient["OCX_NO_PROJECT"])
 
-    # S-005: the weakening knobs are explicit-only. An OCX_NO_VERIFY exported
+    # The weakening knobs are explicit-only. An OCX_NO_VERIFY exported
     # by whatever shell or CI image started Bazel must not decide what this
     # build verifies — with no ocx.policy() tag both read "0", and their
     # presence is what shadows the inherited "1".
     asserts.equals(env, "0", ambient.get("OCX_NO_VERIFY", "<absent>"))
     asserts.equals(env, "0", ambient.get("OCX_ALLOW_YANKED", "<absent>"))
 
-    # S-002: the resolved policy is the only thing that can loosen either.
+    # The resolved policy is the only thing that can loosen either.
     loose = make_ocx_env(
         _env_ctx(env = _AMBIENT, allow_unverified = True, allow_yanked = True),
         host,
@@ -176,7 +176,7 @@ def _make_ocx_env_test_impl(ctx):
 
     # A translucent label attr replaces the ambient value and is watched —
     # ctx.path() alone registers nothing; the shadowed ambient file is not,
-    # since nothing reads it any more.
+    # because nothing reads it.
     replaced = _env_ctx(env = _AMBIENT, config = "/w/cfg.toml")
     asserts.equals(env, "/w/cfg.toml", make_ocx_env(replaced, host).env["OCX_CONFIG"])
     asserts.true(env, "/w/cfg.toml" in replaced.watched, "the attr config is not watched")
@@ -229,7 +229,7 @@ def _config_path_list_test_impl(ctx):
         asserts.false(env, value in listed.watched, "the whole list was handed to ctx.watch()")
     return unittest.end(env)
 
-# W17/F5: the env vars AGENTS.md pins as forwarded to every ocx invocation —
+# The env vars AGENTS.md pins as forwarded to every ocx invocation —
 # the site and translucent rows of OCX_ENV_CLASSES, in table order. getenv()
 # is what registers them with Bazel, so dropping one silently stops a build
 # from re-fetching when it changes.
@@ -249,7 +249,7 @@ _PASSTHROUGH_ENV = [
 ]
 
 def _passthrough_env_test_impl(ctx):
-    """W17/F5: all 12 forwarded env vars, and nothing else."""
+    """All 12 forwarded env vars, and nothing else."""
     env = unittest.begin(ctx)
     forwarded = [key for key, row in OCX_ENV_CLASSES.items() if row.cls in ["site", "translucent"]]
     asserts.equals(env, _PASSTHROUGH_ENV, forwarded)
@@ -269,7 +269,7 @@ def _passthrough_env_test_impl(ctx):
     return unittest.end(env)
 
 def _run_ocx_retry_test_impl(ctx):
-    """F2: only a transient sysexit buys another registry round-trip."""
+    """Only a transient sysexit buys another registry round-trip."""
     env = unittest.begin(ctx)
 
     # 75 is ocx's own "transient, retry me": retried twice, with a backoff.
@@ -299,7 +299,7 @@ def _run_ocx(fake):
 # target whose analysis is expected to fail — a case that *succeeds* returns
 # normally from _guard_impl and the analysistest reports it as a miss.
 _GUARD_CASES = {
-    # F2: a permanent sysexit must not buy a second registry round-trip. The
+    # A permanent sysexit must not buy a second registry round-trip. The
     # scripted 0 behind it succeeds if — and only if — the code was retried.
     "retry_69": "exit 69",
     "retry_74": "exit 74",
@@ -311,7 +311,7 @@ _GUARD_CASES = {
     "retry_77": "exit 77",
     "retry_78": "exit 78",
     "retry_82": "exit 82",
-    # C-003: a relative ambient translucent `path` row is forwarded to ocx but
+    # A relative ambient translucent `path` row is forwarded to ocx but
     # unwatchable, so it is refused rather than silently left unwatched.
     "relative_translucent_path": "must be an absolute path",
     "relative_config_list_entry": "must be an absolute path",
@@ -425,7 +425,7 @@ def _ambient_config_paths_test_impl(ctx):
     return unittest.end(env)
 
 def _is_absolute_path_test_impl(ctx):
-    """B1: only a genuinely absolute path for that host is absolute."""
+    """Only a genuinely absolute path for that host is absolute."""
     env = unittest.begin(ctx)
 
     for path in ["/home/u/.ocx", "/"]:
@@ -442,7 +442,7 @@ def _is_absolute_path_test_impl(ctx):
         "c:\\Users\\u\\.ocx",
         "\\\\server\\share\\ocx",
         # Forward-slash UNC, symmetric with the `C:/` spelling — Win32 accepts
-        # either separator and ocx renders whatever the user exported.
+        # either separator.
         "//server/share/ocx",
     ]:
         asserts.true(env, is_absolute_path(path, True), path + " is absolute on Windows")
@@ -470,7 +470,7 @@ def _truthy_test_impl(ctx):
     asserts.false(env, truthy(None), "unset is not truthy")
     return unittest.end(env)
 
-# W17: every sysexit AGENTS.md documents as reachable from a repository rule.
+# Every sysexit AGENTS.md documents as reachable from a repository rule.
 # 83 to 87 are retired numbers, 88 is raised only by --check.
 _DOCUMENTED_SYSEXITS = [64, 65, 69, 74, 75, 77, 78, 79, 80, 81, 82]
 
@@ -530,7 +530,7 @@ _UNVERIFIED_CODES = {
 }
 
 def _sysexit_hints_test_impl(ctx):
-    """W17: the hint table covers the documented sysexits, and nothing else."""
+    """The hint table covers the documented sysexits, and nothing else."""
     env = unittest.begin(ctx)
 
     # Both directions at once: nothing documented is missing, nothing

@@ -132,20 +132,20 @@ _D1 = "sha256:" + "1" * 64
 _D2 = "sha256:" + "2" * 64
 _PLATS = ["linux/amd64+libc.glibc", "linux/arm64+libc.glibc"]
 
-def _tag2(**kwargs):
-    # `kind` is the declaration kind; `snapshot_files` is what snapshot_inputs() read now, None for the other kinds.
+def _decl_tag(**kwargs):
+    # `kind` is the declaration kind; `snapshot_files` is what snapshot_inputs() read, None for the other kinds.
     base = dict(kind = "tag", name = "jq", lock = "", identifier = "ghcr.io/acme/jq:1.8", index = "", groups = [], bindings = [], platforms = _PLATS, snapshot_files = None)
     base.update(kwargs)
     return struct(**base)
 
-def _tools2(name = "jq"):
+def _decl_tools(name = "jq"):
     return {p: [[name, "binary"]] for p in _PLATS}
 
 _PINS = {_PLATS[0]: _D1, _PLATS[1]: _D2}
 
-def _value2(tag = None, **kwargs):
-    tag = tag or _tag2()
-    args = dict(kind = tag.kind, tools = _tools2(), pins = _PINS)
+def _decl_value(tag = None, **kwargs):
+    tag = tag or _decl_tag()
+    args = dict(kind = tag.kind, tools = _decl_tools(), pins = _PINS)
     args.update(kwargs)
     return fact_value(tag, **args)
 
@@ -163,20 +163,20 @@ def _declaration_kind_test_impl(ctx):
     asserts.equals(env, "rules_ocx: 'jq': the identifier '-x' must start with a letter or digit", bad.error, "identifier-start error")
     return unittest.end(env)
 
-def _key_v2_test_impl(ctx):
+def _declaration_key_test_impl(ctx):
     env = unittest.begin(ctx)
-    asserts.equals(env, "package|jq", fact_key(_tag2()))
-    asserts.equals(env, "package|jq", fact_key(_tag2(identifier = "ghcr.io/acme/jq:1.9")), "the key does not hold the identifier")
-    asserts.equals(env, "package|jq", fact_key(_tag2(kind = "pinned")))
-    asserts.equals(env, "package|jq", fact_key(_tag2(kind = "index")))
-    asserts.equals(env, "project|dev_tools", fact_key(_tag2(kind = "project", name = "dev_tools", lock = "abc")), "the key does not hold the lock")
+    asserts.equals(env, "package|jq", fact_key(_decl_tag()))
+    asserts.equals(env, "package|jq", fact_key(_decl_tag(identifier = "ghcr.io/acme/jq:1.9")), "the key does not hold the identifier")
+    asserts.equals(env, "package|jq", fact_key(_decl_tag(kind = "pinned")))
+    asserts.equals(env, "package|jq", fact_key(_decl_tag(kind = "index")))
+    asserts.equals(env, "project|dev_tools", fact_key(_decl_tag(kind = "project", name = "dev_tools", lock = "abc")), "the key does not hold the lock")
     return unittest.end(env)
 
 def _foreign_value_misses_test_impl(ctx):
     env = unittest.begin(ctx)
-    tag = _tag2()
-    value = json.decode(_value2())
-    asserts.true(env, fact_hit(tag, _value2()), "a value of the same inputs is a hit")
+    tag = _decl_tag()
+    value = json.decode(_decl_value())
+    asserts.true(env, fact_hit(tag, _decl_value()), "a value of the same inputs is a hit")
     other = json.encode(dict(value, v = 2))
     asserts.false(env, fact_hit(tag, other), "another version of the same inputs is a miss")
     asserts.equals(env, None, fact_decode(other), "and does not decode")
@@ -195,7 +195,7 @@ foreign_value_misses_test = unittest.make(_foreign_value_misses_test_impl)
 
 def _golden_kinds_test_impl(ctx):
     env = unittest.begin(ctx)
-    tag_value = json.decode(_value2())
+    tag_value = json.decode(_decl_value())
     asserts.equals(env, {
         "bindings": [],
         "groups": [],
@@ -206,43 +206,43 @@ def _golden_kinds_test_impl(ctx):
         "pins": _PINS,
         "platforms": _PLATS,
         "schema_version": 1,
-        "tools": _tools2(),
+        "tools": _decl_tools(),
         "v": 1,
     }, tag_value, "kind tag")
     asserts.equals(env, _PLATS, sorted(tag_value["tools"].keys()), "one tools key per platform")
-    asserts.equals(env, tag_value, fact_decode(_value2()), "tag round-trips")
+    asserts.equals(env, tag_value, fact_decode(_decl_value()), "tag round-trips")
 
-    pinned = _tag2(kind = "pinned", identifier = "ghcr.io/acme/jq:1.8@sha256:" + "a" * 64)
-    asserts.equals(env, "pinned", json.decode(_value2(pinned))["kind"])
-    asserts.equals(env, _PINS, json.decode(_value2(pinned))["pins"], "pinned records the platform manifest digests")
+    pinned = _decl_tag(kind = "pinned", identifier = "ghcr.io/acme/jq:1.8@sha256:" + "a" * 64)
+    asserts.equals(env, "pinned", json.decode(_decl_value(pinned))["kind"])
+    asserts.equals(env, _PINS, json.decode(_decl_value(pinned))["pins"], "pinned records the platform manifest digests")
 
     files = [["registry.example/p/rig/tool.json", 412, -1288001112], ["registry.example/config.json", 2, 7]]
-    index = _tag2(kind = "index", name = "tool", identifier = "registry.example/rig/tool:1.0.0", platforms = [_PLATS[0]], snapshot_files = files)
-    value = json.decode(_value2(index, tools = {_PLATS[0]: [["tool", "binary"]]}, pins = {_PLATS[0]: _D1}, snapshot_files = files))
+    index = _decl_tag(kind = "index", name = "tool", identifier = "registry.example/rig/tool:1.0.0", platforms = [_PLATS[0]], snapshot_files = files)
+    value = json.decode(_decl_value(index, tools = {_PLATS[0]: [["tool", "binary"]]}, pins = {_PLATS[0]: _D1}, snapshot_files = files))
     asserts.equals(env, {"files": files}, value["snapshot"], "kind index holds the snapshot files")
     asserts.equals(env, {_PLATS[0]: _D1}, value["pins"])
 
-    project = _tag2(kind = "project", name = "dev_tools", identifier = "", lock = "LOCK", groups = ["lint"], platforms = ["linux/amd64"])
-    pvalue = json.decode(_value2(project, tools = {"linux/amd64": [["actionlint", "binary"]]}, pins = {}))
+    project = _decl_tag(kind = "project", name = "dev_tools", identifier = "", lock = "LOCK", groups = ["lint"], platforms = ["linux/amd64"])
+    pvalue = json.decode(_decl_value(project, tools = {"linux/amd64": [["actionlint", "binary"]]}, pins = {}))
     asserts.equals(env, "LOCK", pvalue["lock"])
     asserts.false(env, "pins" in pvalue and pvalue["pins"] != {}, "a project fact holds no pins: the lock is the authority")
     return unittest.end(env)
 
 def _bad_pin_test_impl(ctx):
     env = unittest.begin(ctx)
-    good = json.decode(_value2())
+    good = json.decode(_decl_value())
     asserts.equals(env, good, fact_decode(json.encode(good)), "control: bare digests decode")
     for bad in ["ghcr.io/x@sha256:" + "1" * 64, "sha256:" + "G" * 64, "sha256:abc", "sha256:" + "1" * 65, ""]:
         broken = dict(good, pins = {_PLATS[0]: bad, _PLATS[1]: _D2})
         asserts.equals(env, None, fact_decode(json.encode(broken)), "a pin of '{}' is a miss".format(bad))
-        asserts.false(env, fact_hit(_tag2(), json.encode(broken)), "and the fact misses")
+        asserts.false(env, fact_hit(_decl_tag(), json.encode(broken)), "and the fact misses")
     return unittest.end(env)
 
 def _update_switch_test_impl(ctx):
     env = unittest.begin(ctx)
     for kind in ["tag", "pinned", "index", "project"]:
-        tag = _tag2(kind = kind)
-        stored = _value2(tag, pins = {} if kind == "project" else _PINS)
+        tag = _decl_tag(kind = kind)
+        stored = _decl_value(tag, pins = {} if kind == "project" else _PINS)
         asserts.true(env, fact_hit(tag, stored, update_names = []), "control: {} hits with no switch".format(kind))
         asserts.true(env, fact_hit(tag, stored, update_names = ["other"]), "{} hits when the switch names another hub".format(kind))
         named = fact_hit(tag, stored, update_names = ["jq"])
@@ -282,12 +282,12 @@ def _snapshot_inputs_test_impl(ctx):
     asserts.true(env, changed.files != first.files, "one file's text changes the inputs")
     appeared = _inputs(dict(tree, **{"registry.example/p/new.json": "{}"}))
     asserts.true(env, appeared.files != first.files, "a new file changes the inputs")
-    index = _tag2(kind = "index", snapshot_files = first.files)
-    stored = _value2(index, snapshot_files = first.files)
+    index = _decl_tag(kind = "index", snapshot_files = first.files)
+    stored = _decl_value(index, snapshot_files = first.files)
     asserts.true(env, fact_hit(index, stored), "control: the same inputs hit")
-    asserts.false(env, fact_hit(_tag2(kind = "index", snapshot_files = changed.files), stored), "a changed file is a miss")
-    asserts.false(env, fact_hit(_tag2(kind = "index", snapshot_files = appeared.files), stored), "an added file is a miss")
-    asserts.false(env, fact_hit(_tag2(kind = "index", snapshot_files = first.files[:2]), stored), "a removed file is a miss")
+    asserts.false(env, fact_hit(_decl_tag(kind = "index", snapshot_files = changed.files), stored), "a changed file is a miss")
+    asserts.false(env, fact_hit(_decl_tag(kind = "index", snapshot_files = appeared.files), stored), "an added file is a miss")
+    asserts.false(env, fact_hit(_decl_tag(kind = "index", snapshot_files = first.files[:2]), stored), "a removed file is a miss")
     return unittest.end(env)
 
 def _snapshot_paths_test_impl(ctx):
@@ -300,7 +300,7 @@ def _snapshot_paths_test_impl(ctx):
     asserts.equals(env, "rules_ocx: 'tool': the index snapshot holds the path 'a/..', which is not a plain relative path", got.error, "unsafe-path error")
     for bad in ["../x", "/x", "a//b", "a\\b", "C:/x", "a/../b", ""]:
         files = [[bad, 1, 2]]
-        value = json.decode(_value2(_tag2(kind = "index", snapshot_files = files), snapshot_files = files))
+        value = json.decode(_decl_value(_decl_tag(kind = "index", snapshot_files = files), snapshot_files = files))
         asserts.equals(env, None, fact_decode(json.encode(value)), "a stored fact with '{}' is a miss".format(bad))
     return unittest.end(env)
 
@@ -330,7 +330,7 @@ def _same_index_test_impl(ctx):
     return unittest.end(env)
 
 declaration_kind_test = unittest.make(_declaration_kind_test_impl)
-key_v2_test = unittest.make(_key_v2_test_impl)
+declaration_key_test = unittest.make(_declaration_key_test_impl)
 golden_kinds_test = unittest.make(_golden_kinds_test_impl)
 bad_pin_test = unittest.make(_bad_pin_test_impl)
 update_switch_test = unittest.make(_update_switch_test_impl)
@@ -391,7 +391,7 @@ def _result_lines_test_impl(ctx):
     env = unittest.begin(ctx)
     p0, p1 = _PLATS
     d3 = "sha256:" + "3" * 64
-    old = _value2()
+    old = _decl_value()
 
     # A first resolve prints nothing, with or without the switch.
     asserts.equals(env, [], result_lines("jq", "tag", None, old, []))
@@ -405,20 +405,20 @@ def _result_lines_test_impl(ctx):
     # One line per platform whose pin moved; a platform with no old pin is skipped.
     for kind in ["tag", "pinned", "index"]:
         files = [["a.json", 1, 2]] if kind == "index" else None
-        tag = _tag2(kind = kind, snapshot_files = files)
-        stored = _value2(tag)
-        moved = _value2(tag, pins = {p0: _D1, p1: d3})
+        tag = _decl_tag(kind = kind, snapshot_files = files)
+        stored = _decl_value(tag)
+        moved = _decl_value(tag, pins = {p0: _D1, p1: d3})
         asserts.equals(env, ["rules_ocx: jq {}: {} -> {}".format(p1, _D2, d3)], result_lines("jq", kind, stored, moved, []), kind)
-        both = _value2(tag, pins = {p0: _D2, p1: d3})
+        both = _decl_value(tag, pins = {p0: _D2, p1: d3})
         asserts.equals(env, ["rules_ocx: jq {}: {} -> {}".format(p0, _D1, _D2), "rules_ocx: jq {}: {} -> {}".format(p1, _D2, d3)], result_lines("jq", kind, stored, both, []), kind)
-        one = _value2(_tag2(kind = kind, platforms = [p0], snapshot_files = files), pins = {p0: _D1})
-        grown = _value2(tag, pins = {p0: _D1, p1: d3})
+        one = _decl_value(_decl_tag(kind = kind, platforms = [p0], snapshot_files = files), pins = {p0: _D1})
+        grown = _decl_value(tag, pins = {p0: _D1, p1: d3})
         asserts.equals(env, [], result_lines("jq", kind, one, grown, []), "a new platform has no old pin: " + kind)
 
     # A project fact names no pin; it says its tools were recomputed.
-    proj = _tag2(kind = "project", lock = "a")
-    stored = _value2(proj, pins = {})
-    changed = _value2(_tag2(kind = "project", lock = "b"), pins = {})
+    proj = _decl_tag(kind = "project", lock = "a")
+    stored = _decl_value(proj, pins = {})
+    changed = _decl_value(_decl_tag(kind = "project", lock = "b"), pins = {})
     asserts.equals(env, ["rules_ocx: jq: tools recomputed from the new ocx.lock"], result_lines("jq", "project", stored, changed, []))
 
     # `unchanged` only for a declaration the switch names.
@@ -444,4 +444,4 @@ def facts_test_suite(name):
     Args:
         name: name of the test suite target.
     """
-    unittest.suite(name, key_test, hit_test, miss_test, populated_test, stored_shape_test, manifest_env_test, decode_test, update_names_test, declaration_kind_test, key_v2_test, foreign_value_misses_test, golden_kinds_test, bad_pin_test, update_switch_test, snapshot_inputs_test, snapshot_paths_test, same_index_test, resolve_args_test, root_digest_test, pinned_identifier_test, result_lines_test, w1_line_test)
+    unittest.suite(name, key_test, hit_test, miss_test, populated_test, stored_shape_test, manifest_env_test, decode_test, update_names_test, declaration_kind_test, declaration_key_test, foreign_value_misses_test, golden_kinds_test, bad_pin_test, update_switch_test, snapshot_inputs_test, snapshot_paths_test, same_index_test, resolve_args_test, root_digest_test, pinned_identifier_test, result_lines_test, w1_line_test)
