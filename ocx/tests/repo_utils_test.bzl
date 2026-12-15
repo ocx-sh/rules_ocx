@@ -11,6 +11,7 @@ load(
     "OCX_ENV_CLASSES",
     "SYSEXIT_HINTS",
     "ambient_config_paths",
+    "config_home_env",
     "is_absolute_path",
     "make_ocx_env",
     "path_list_entry_error",
@@ -440,6 +441,17 @@ def _ambient_config_paths_test_impl(ctx):
     asserts.equals(env, ["/etc/ocx/config.toml"], ambient_config_paths(False, False, {}))
     return unittest.end(env)
 
+def _config_home_env_test_impl(ctx):
+    """A fetch reads exactly the variables ambient_config_paths() uses, nothing else."""
+    env = unittest.begin(ctx)
+    asserts.equals(env, ["ProgramFiles", "APPDATA"], config_home_env(True, False, False))
+    asserts.equals(env, ["ProgramFiles"], config_home_env(True, False, True))
+    asserts.equals(env, ["HOME"], config_home_env(False, True, False))
+    asserts.equals(env, [], config_home_env(False, True, True))
+    asserts.equals(env, ["XDG_CONFIG_HOME", "HOME"], config_home_env(False, False, False))
+    asserts.equals(env, [], config_home_env(False, False, True))
+    return unittest.end(env)
+
 def _is_absolute_path_test_impl(ctx):
     """Only a genuinely absolute path for that host is absolute."""
     env = unittest.begin(ctx)
@@ -617,6 +629,7 @@ make_ocx_env_test = unittest.make(_make_ocx_env_test_impl)
 config_path_list_test = unittest.make(_config_path_list_test_impl)
 passthrough_env_test = unittest.make(_passthrough_env_test_impl)
 ambient_config_paths_test = unittest.make(_ambient_config_paths_test_impl)
+config_home_env_test = unittest.make(_config_home_env_test_impl)
 is_absolute_path_test = unittest.make(_is_absolute_path_test_impl)
 truthy_test = unittest.make(_truthy_test_impl)
 sysexit_hints_test = unittest.make(_sysexit_hints_test_impl)
@@ -644,6 +657,7 @@ def repo_utils_test_suite(name):
         config_path_list_test,
         passthrough_env_test,
         ambient_config_paths_test,
+        config_home_env_test,
         is_absolute_path_test,
         truthy_test,
         sysexit_hints_test,

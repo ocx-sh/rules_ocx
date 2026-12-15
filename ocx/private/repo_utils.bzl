@@ -215,9 +215,6 @@ _TRANSIENT_RETRIES = 2
 # round-trips plus backoff, multiplied by the platform count on a hub.
 _RETRYABLE = [75]
 
-# Env vars consulted to locate the platform system and user config files.
-_CONFIG_HOME_ENV = ["XDG_CONFIG_HOME", "HOME", "APPDATA", "ProgramFiles"]
-
 # ocx's BooleanString set, case-insensitive.
 _TRUTHY = ["1", "y", "yes", "on", "true"]
 
@@ -270,6 +267,28 @@ def is_absolute_path(path, is_windows):
     return (len(path) > 2 and path[1] == ":" and path[2] in "/\\" and
             path[0].lower() in _DRIVE_LETTERS)
 
+def config_home_env(is_windows, is_macos, no_config):
+    """The env vars `ambient_config_paths()` reads for this host and mode.
+
+    A `ctx.getenv` is a cache-key input: reading a variable the paths never
+    use makes a client with another value miss the remote repo contents cache
+    and report a vendored repository as out of date. So the read set is
+    exactly the one `ambient_config_paths()` consults — nothing more.
+
+    Args:
+        is_windows: host flag.
+        is_macos: host flag.
+        no_config: the user tier is dropped, so only the system tier's variable is read.
+
+    Returns:
+        list of env var names.
+    """
+    if is_windows:
+        return ["ProgramFiles"] + ([] if no_config else ["APPDATA"])
+    if no_config:
+        return []
+    return ["HOME"] if is_macos else ["XDG_CONFIG_HOME", "HOME"]
+
 def ambient_config_paths(is_windows, is_macos, env, no_config = False):
     """The host config files ocx would load, in ocx precedence order.
 
@@ -283,7 +302,7 @@ def ambient_config_paths(is_windows, is_macos, env, no_config = False):
     Args:
         is_windows: host flag.
         is_macos: host flag (different user-config directory).
-        env: {var: value} for XDG_CONFIG_HOME, HOME, APPDATA and ProgramFiles; "" when unset.
+        env: {var: value} for the variables `config_home_env()` names; "" when unset.
         no_config: OCX_NO_CONFIG=1 — ocx then loads only the system tier
             (its locked sections still apply) and skips the user tier.
 
@@ -606,11 +625,13 @@ def make_ocx_env(ctx, host):
     env.update(policy_exports(ctx.attr.allow_unverified, ctx.attr.allow_yanked))
 
     # Under no_config ocx still loads the system tier, so it is still watched.
+    # Only the variables those paths use are read: each getenv is a cache-key input.
+    no_config = ctx.attr.no_config or truthy(ctx.getenv("OCX_NO_CONFIG"))
     for path in ambient_config_paths(
         host.is_windows,
         host.ocx_platform.startswith("darwin"),
-        {key: ctx.getenv(key) or "" for key in _CONFIG_HOME_ENV},
-        ctx.attr.no_config or truthy(ctx.getenv("OCX_NO_CONFIG")),
+        {key: ctx.getenv(key) or "" for key in config_home_env(host.is_windows, host.ocx_platform.startswith("darwin"), no_config)},
+        no_config,
     ):
         # ambient_config_paths() derives its tiers from HOME/APPDATA/ProgramFiles,
         # none of which it tests for absoluteness — a relative one would
