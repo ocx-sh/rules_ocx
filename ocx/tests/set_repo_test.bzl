@@ -409,6 +409,7 @@ walk_test = unittest.make(_walk_test_impl)
 launcher_error_test = unittest.make(_launcher_error_test_impl)
 manifest_only_args_test = unittest.make(_manifest_only_args_test_impl)
 pinned_test = unittest.make(_pinned_test_impl)
+
 def _manifest_only_hint_test_impl(ctx):
     env = unittest.begin(ctx)
     tag = struct(name = "jq", index = "//snap:index", package = "ocx.sh/jq:1")
