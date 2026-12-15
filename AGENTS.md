@@ -34,8 +34,12 @@ newer only.
   and Starlark's 32-bit `hash()`, so a changed file is a miss up to a hash
   collision (`.agents/adr/adr_0003_package_locking.md`, § Fact key and value).
   ocx completes a published snapshot's derived catalog (`<registry>/c/index.json`)
-  during a resolve, so the fact records a second walk taken after it, and the
-  snapshot is committed whole, as ocx leaves it.
+  during a resolve. The extension takes one watched walk per snapshot directory
+  and every declaration of it decides on that walk; each missed declaration then
+  records one unwatched walk taken after the last resolve of the evaluation, so
+  declarations that share a directory record the same state. A checkout without
+  the catalog costs one ocx run per declaration and then matches the lock, and
+  the snapshot is committed whole, as ocx leaves it.
   A declared platform without a build surfaces ocx's text from that run, which
   names the platform: exit 78 (`no_host_platform_manifest`) for a project, exit
   79 (`package_not_found`) for a package. Every set repository

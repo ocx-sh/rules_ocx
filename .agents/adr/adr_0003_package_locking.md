@@ -101,7 +101,7 @@ K3 lets a shallow merge combine platforms from two different resolves, which bre
 - An old platform manifest survives a tag move only while the registry keeps it. `ocx package push` writes keep tags (`__ocx.keep.<algorithm>-<hex>`), which is an ocx convention, not an OCI guarantee. When a manifest is gone the set fetch fails and its hint names the update.
 - A signature or attestation attached to the image index only is checked when the tag is resolved (a miss or an update), not when a set vendors the pinned manifest.
 - A fact edited by hand to name another platform's manifest for P vendors that manifest. The fact is committed text and shows in `git diff`; a pin is trusted like an `ocx.lock` pin, and the set's root-digest check only compares the vendored root with the fact. A pin can name only a digest of the declared repository, because the set builds its identifier from the declared one.
-- An `index` fact covers every file under the snapshot directory. For a published registry ocx derives a catalog (`<registry>/c/index.json`) from the committed roots, and writes it on `ocx index update` and on any resolve against the snapshot. The fact records the snapshot after its resolve, so a checkout without the catalog costs one ocx run and then matches the lock; the committed snapshot holds the catalog as ocx leaves it. `e2e/rbe/tests/test_package_lock.py` tests this.
+- An `index` fact covers every file under the snapshot directory. For a published registry ocx derives a catalog (`<registry>/c/index.json`) from the committed roots, and writes it on `ocx index update` and on any resolve against the snapshot. The fact records the snapshot after the last resolve of the evaluation, so a checkout without the catalog costs one ocx run per declaration and then matches the lock; the committed snapshot holds the catalog as ocx leaves it. Declarations that share a snapshot directory record the same state. `e2e/rbe/tests/test_package_lock.py` tests this.
 
 **Reversibility:** medium. The fact schema moves again with a `v` bump, at the cost of one miss per declaration.
 
@@ -183,7 +183,7 @@ An `index` fact has `pins` as above and adds `snapshot`:
 
 - `files` lists `[path, length, hash]` for every file under the `--index` directory, sorted by path. `length` is the length of the file text in characters. `hash` is Starlark `hash()` of the text, the same algorithm as Java's `String.hashCode()` (https://bazel.build/rules/lib/globals/all#hash).
 - Every path is relative, `/`-separated, with no `..`, no empty segment, no `\` and no drive letter. A snapshot holding another path fails the extension; a stored fact holding one is a miss.
-- The extension walks the directory with `readdir(watch = "yes")` and reads each file with `module_ctx.read(..., watch = "yes")`, so an edit, an added file or a removed file runs the extension again, and a missing directory reads as empty and misses. A miss walks the directory once more after the resolve, with `watch = "no"`, and records that walk: ocx completes the snapshot's derived catalog during a resolve, and Bazel fails an evaluation that watches a path whose state changed since its first read.
+- The extension walks the directory with `readdir(watch = "yes")` and reads each file with `module_ctx.read(..., watch = "yes")`, so an edit, an added file or a removed file runs the extension again, and a missing directory reads as empty and misses. The watched walk happens once per snapshot directory in an evaluation, and every declaration of that directory takes its hit decision from it. After the last resolve, the extension walks each directory a miss resolved against once more, with `watch = "no"`, and every missed declaration of that directory records that walk: ocx completes the snapshot's derived catalog during a resolve, and Bazel fails an evaluation that watches a path whose state changed after its first read.
 - rules_ocx does not know the index layout: it identifies the snapshot by file length and hash.
 - `hash()` is 32 bits. A collision can only leave a stale fact. It cannot change what is built, because an `index` set vendors the tag through the snapshot and checks its root digest against the fact.
 
@@ -203,7 +203,7 @@ A moved tag does not fail `error` mode: the fact still answers.
 For each declaration, after the name, platform and duplicate checks:
 
 1. Classify the kind (§ Declaration kinds).
-2. For kind `index`, walk the snapshot and compute `[path, length, hash]` rows. For kind `project`, read `ocx.lock`.
+2. For kind `index`, walk the snapshot, watched, once per directory in the evaluation (a later declaration of the same directory reuses the walk), and compute `[path, length, hash]` rows. For kind `project`, read `ocx.lock`.
 3. Look up `<tier>|<name>`. It is a hit when the value decodes, `v` is 1 and every input equals the tag's (for kind `index`, `snapshot.files` too).
 4. A hit is ignored when the kind is `tag` and `RULES_OCX_UPDATE` names this hub. The variable is read once with `module_ctx.getenv` and split on `,`; a repository name cannot hold a comma.
 5. On a hit, use the stored value.
@@ -212,10 +212,10 @@ For each declaration, after the name, platform and duplicate checks:
    - `--frozen` for kind `index` only, so a snapshot that lacks the tag fails instead of falling back to the registry.
    - Kinds `pinned` and `project` get neither flag.
    - The link flags are absent: ocx refuses them beside `--manifest-only`.
-7. Parse each manifest. For kind `index`, walk the snapshot again and record that walk. Record `tools` per platform. For kinds other than `project`, record `pins[platform]` as the root digest; a manifest without exactly one root fails with `rules_ocx: '<name>': ocx package vendor reported <n> roots; a package needs exactly one`.
+7. Parse each manifest. Record `tools` per platform. For kind `index`, the fact holds the snapshot as it is after the last resolve of the evaluation (step 10). For kinds other than `project`, record `pins[platform]` as the root digest; a manifest without exactly one root fails with `rules_ocx: '<name>': ocx package vendor reported <n> roots; a package needs exactly one`.
 8. For kind `tag`, compare the image index digest of every platform's root (`resolution.chain` entry with role `image_index`). When two platforms report different index digests the tag moved during the resolve: resolve the whole declaration once more, and a second mismatch fails with `rules_ocx: the tag of '<name>' moved while it was resolved; run the update again`. A root with no image index (the identifier named a platform manifest) skips the check. The index digest is never stored.
 9. Declare one set repository per platform, the hub, and the `ocx_update` repository entry for a declaration with a target.
-10. Print the result lines (§ Output lines).
+10. After the last declaration, walk each snapshot directory that a miss resolved against once more, with `watch = "no"`, and record that walk in the fact of every missed `index` declaration of the directory. Then print the result lines (§ Output lines).
 
 A declared platform without a build is not checked by rules_ocx. The `--manifest-only` run for it exits 79 for a package (the tag has no build for the platform) or 78 for a project (`ocx.lock` has none), and the failure text shows ocx's message, which names the platform.
 
