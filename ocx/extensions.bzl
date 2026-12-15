@@ -198,7 +198,7 @@ def _snapshot_files(mctx, tag):
 def _hint(kind, tag):
     """The hint of a failed resolve of a `tag` or `index` declaration: exit code -> text.
 
-    A `tag` answers 69, 75 and 81 (the registry was unreachable or offline); an
+    A `tag` answers 69, 75 and 81 (the registry is unreachable or offline); an
     `index` answers 81 (the snapshot has no entry).
     """
 

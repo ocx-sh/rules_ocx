@@ -471,17 +471,21 @@ def _truthy_test_impl(ctx):
     return unittest.end(env)
 
 # W17: every sysexit AGENTS.md documents as reachable from a repository rule.
-# 83 to 87 are numbers ocx never assigns, 88 is raised only by --check.
+# 83 to 87 are retired numbers, 88 is raised only by --check.
 _DOCUMENTED_SYSEXITS = [64, 65, 69, 74, 75, 77, 78, 79, 80, 81, 82]
 
 # (code, fragment): the cause each hint must name.
 _HINT_CAUSES = [
     (64, "does not parse"),
     (64, "ocx.toml does not declare"),
+    (64, "rekor_url"),
+    (64, "removed"),
+    (64, "upgrade rules_ocx"),
     (65, "'ocx lock'"),
     (65, "yanked"),
     (65, "refused to vendor"),
     (65, "OCX_EXTRA_CA_CERTS"),
+    (65, "do not use the package"),
     (69, "TLS certificate"),
     (69, "OCX_EXTRA_CA_CERTS"),
     (69, "transparency log"),
@@ -491,6 +495,7 @@ _HINT_CAUSES = [
     (75, "dropped connection"),
     (77, "certificate identity"),
     (77, "index publisher"),
+    (77, "correct the identity or issuer"),
     (78, "trusted_hosts"),
     (78, "platform with no build"),
     (78, "invalid or retired value"),
@@ -498,21 +503,31 @@ _HINT_CAUSES = [
     (78, "'ocx config update'"),
     (79, "no build for the requested platform"),
     (79, "drop it from the platforms list"),
+    (79, "Referrers API"),
+    (79, "ask the publisher to sign it"),
     (80, "(401 or 403)"),
     (80, "(407)"),
     (80, "'ocx login <registry>'"),
     (81, "OCX_OFFLINE"),
     (81, "OCX_FROZEN"),
     (81, "system config requires signatures"),
+    (81, "sign the document"),
+    (81, "does not apply to a document"),
     (82, "key backend"),
-    (82, "Referrers API"),
     (82, "needs a newer ocx"),
 ]
 
 # The route a failed verification offers, and the codes where one lands: the
-# transparency log (69), the signer (77) and a missing signature (79).
-_UNVERIFIED_ROUTE = "or accept unverified content with ocx.policy(allow_unverified = True)"
-_UNVERIFIED_CODES = [69, 77, 79]
+# transparency log (69), the signer (77) and a missing signature (79). It is
+# the last thing a hint says, after the fix, and says it covers the whole build.
+_UNVERIFIED_ROUTE = "as a last resort, ocx.policy(allow_unverified = True)"
+_UNVERIFIED_SCOPE = "accepts unverified content for every package of the build"
+_UNVERIFIED_CAVEAT = "(a system config that requires signatures refuses it with exit 81)"
+_UNVERIFIED_CODES = {
+    69: "check network",
+    77: "correct the identity or issuer",
+    79: "ask the publisher to sign it",
+}
 
 def _sysexit_hints_test_impl(ctx):
     """W17: the hint table covers the documented sysexits, and nothing else."""
@@ -524,8 +539,8 @@ def _sysexit_hints_test_impl(ctx):
     for code in _DOCUMENTED_SYSEXITS:
         asserts.true(env, SYSEXIT_HINTS[code], "sysexit {} has an empty hint".format(code))
 
-    # 83 to 87 are never assigned by ocx and 88 is raised only by --check,
-    # which no repository rule runs: a hint would be dead code.
+    # 83 to 87 are retired and 88 is raised only by --check, which no
+    # repository rule runs: a hint would be dead code.
     for code in [83, 84, 85, 86, 87, 88]:
         asserts.false(env, code in SYSEXIT_HINTS, "sysexit {} is unreachable from a repository rule".format(code))
 
@@ -534,12 +549,24 @@ def _sysexit_hints_test_impl(ctx):
         asserts.true(env, fragment in SYSEXIT_HINTS[code], "sysexit {} hint omits '{}'".format(code, fragment))
 
     # The unverified route sits on the codes where a verification failure
-    # lands, with the system-config caveat, and nowhere else.
+    # lands, after the fix, last, with the build-wide scope and the
+    # system-config caveat, and nowhere else.
     for code in _DOCUMENTED_SYSEXITS:
-        offered = _UNVERIFIED_ROUTE in SYSEXIT_HINTS[code]
+        hint = SYSEXIT_HINTS[code]
+        offered = _UNVERIFIED_ROUTE in hint
         asserts.equals(env, code in _UNVERIFIED_CODES, offered, "sysexit {}: the unverified route".format(code))
         if offered:
-            asserts.true(env, "refuses it with exit 81" in SYSEXIT_HINTS[code], "sysexit {}: the system-config caveat".format(code))
+            asserts.true(env, _UNVERIFIED_SCOPE in hint, "sysexit {}: the route covers the whole build".format(code))
+            asserts.true(env, hint.endswith(_UNVERIFIED_CAVEAT), "sysexit {}: the route comes last, with the system-config caveat".format(code))
+            fix_at = hint.find(_UNVERIFIED_CODES[code])
+            asserts.true(env, 0 <= fix_at and fix_at < hint.find(_UNVERIFIED_ROUTE), "sysexit {}: the fix comes before the route".format(code))
+
+    # A broken signature is reported, never answered with the opt-out.
+    asserts.false(env, "allow_unverified" in SYSEXIT_HINTS[65], "sysexit 65: a signature that does not verify is not met with the opt-out")
+
+    # A registry without the Referrers API reads as unsigned (79): verification
+    # answers 79, and 82 is raised only by the write path.
+    asserts.false(env, "Referrers API" in SYSEXIT_HINTS[82], "referrers_unsupported is write-path only")
 
     # A registry 403 is an authentication failure (80), never a permission one (77).
     asserts.false(env, "403" in SYSEXIT_HINTS[77], "a registry 403 is exit 80")

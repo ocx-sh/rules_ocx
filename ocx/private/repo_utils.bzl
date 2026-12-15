@@ -8,8 +8,6 @@ policy reducer, config-path derivation) is one, so tests/ can cover it without
 a repository_ctx.
 """
 
-load(":versions.bzl", "MIN_OCX_VERSION")
-
 visibility(["//ocx", "//ocx/tests"])
 
 def _env(cls, attr = "", path = False, value = "", hermetic = False, path_list = False):
@@ -111,24 +109,30 @@ CONFIG_TAIL = ("; if the error above names a setting instead, ocx refused it —
                "host resolving to a private address (allow it in " +
                "[registries.\"<ns>\"].trusted_hosts), or a config.toml / ocx.toml value")
 
-# `ocx.policy(allow_unverified = True)` sets OCX_NO_VERIFY. A system config that
-# requires signatures for the registry refuses it (exit 81, `no_verify_refused`),
-# so the route is offered with that caveat wherever a failed verification lands.
-UNVERIFIED_ROUTE = ("or accept unverified content with ocx.policy(allow_unverified = True) in " +
-                    "MODULE.bazel (a system config that requires signatures refuses it with exit 81)")
+# `ocx.policy(allow_unverified = True)` sets OCX_NO_VERIFY, which skips verification
+# for every package of the build, so a hint offers it last, after the fix. A system
+# config that requires signatures refuses it (exit 81, `no_verify_refused`); a
+# document (81) and a signature that does not verify (65) never get it.
+UNVERIFIED_ROUTE = ("as a last resort, ocx.policy(allow_unverified = True) in MODULE.bazel " +
+                    "accepts unverified content for every package of the build (a system " +
+                    "config that requires signatures refuses it with exit 81)")
 
 # One entry per exit code a repository rule can reach: `vendor`, `package
 # vendor`, each also with --manifest-only, and `ocx version`. 83 to 87 are
-# numbers ocx never assigns, 88 is raised only by --check, which no rule runs,
-# and 1 is the unclassified failure: none has an entry.
+# retired numbers (`ocx_exit::RETIRED`), 88 is raised only by --check, which no
+# rule runs, and 1 is the unclassified failure: none has an entry.
 SYSEXIT_HINTS = {
-    # Argv: an identifier or platform that does not parse, or a group or binding
-    # the declaration names that ocx.toml does not hold.
-    64: ("usage error — ocx refused the command line: a package identifier or platform that does " +
-         "not parse (an uppercase repository, an unknown os or architecture), or a group or " +
-         "binding that ocx.toml does not declare or no selected group holds; check the " +
-         "declaration in MODULE.bazel, and that the ocx in use is " + MIN_OCX_VERSION +
-         " or newer (ocx.download(version = '…'))"),
+    # Argv: an identifier or platform that does not parse, a group or binding the
+    # declaration names that ocx.toml does not hold, or a flag a newer ocx removed.
+    # A Sigstore `rekor_url` ocx refuses is 64 as well (`invalid_endpoint_url`).
+    64: ("usage error — ocx refused the command line or an endpoint URL: a package identifier or " +
+         "platform that does not parse (an uppercase repository, an unknown os or " +
+         "architecture), a group or binding that ocx.toml does not declare or no selected " +
+         "group holds, or a `rekor_url` in a `[sigstore.\"<host>\"]` table that is not https " +
+         "(http only on loopback), embeds credentials or names a private address; check the " +
+         "declaration in MODULE.bazel and that table. If ocx names a flag as removed, the ocx " +
+         "in use is newer than this rules_ocx knows: use the ocx this rules_ocx pins " +
+         "(ocx.download(version = '…')) or upgrade rules_ocx"),
     # A package layer refused at extraction (a path escaping its root, a symlink
     # ladder, a hard link out) is 65: the artifact is hostile or corrupt, so it
     # never clears on retry.
@@ -136,8 +140,10 @@ SYSEXIT_HINTS = {
          "commit); a yanked release (ocx.policy(allow_yanked = True) accepts one); content that " +
          "does not hash to its digest (retry, or check the registry); a package layer or link " +
          "ocx refused to vendor (it escapes its package — a hostile or corrupt artifact, report " +
-         "it to the publisher); a signature or certificate chain that does not verify (report " +
-         "it to the publisher)" + CA_FILE_TAIL),
+         "it to the publisher); a signature that does not verify, or a certificate chain that " +
+         "does not verify against the trust root (do not use the package: report it to the " +
+         "publisher, or check that the trusted root and `[[trust.policy]]` of the config are " +
+         "the ones its signer uses)" + CA_FILE_TAIL),
     # A TLS certificate refusal, a registry or index error a rerun does not
     # change, and a transparency log that refuses to serve its public key (a
     # refused certificate or a 4xx answer) are 69. A host that does not
@@ -147,8 +153,8 @@ SYSEXIT_HINTS = {
          "error that is not transient, a TLS certificate ocx refused (behind an intercepting " +
          "proxy, export OCX_EXTRA_CA_CERTS or set extra_ca_certs in config.toml), or the " +
          "transparency log refuses to serve its public key (a refused certificate or a 4xx " +
-         "answer: check the log's URL and certificate, " + UNVERIFIED_ROUTE + "); check " +
-         "network, OCX_MIRRORS, and the index"),
+         "answer: check the log's URL and certificate); check network, OCX_MIRRORS, and the " +
+         "index; for a log that stays down, " + UNVERIFIED_ROUTE),
     74: ("io error — a local read or write failed (disk full, or a denied filesystem " +
          "operation); check disk space and permissions on Bazel's output base, and that every " +
          "file the configuration names is readable: an OCX_EXTRA_CA_CERTS / extra_ca_certs " +
@@ -160,8 +166,9 @@ SYSEXIT_HINTS = {
     # A registry 403 and a proxy 407 are 80, never 77.
     77: ("permission denied — the operating system refused access to a file or directory (check " +
          "permissions on Bazel's output base), or the signature check refused the signer: its " +
-         "certificate identity or issuer, the index publisher, or an unsigned document where a " +
-         "signature is required; fix the signer the trust policy expects, " + UNVERIFIED_ROUTE),
+         "certificate identity or issuer, or the index publishers; correct the identity or " +
+         "issuer the `[[trust.policy]]` (or the index's publishers) expects, or do not use the " +
+         "package; " + UNVERIFIED_ROUTE),
     78: ("configuration error — ocx refused a setting or document: ocx.lock missing ('ocx lock'), " +
          "of a version this ocx does not understand, or an ocx.toml that is not valid; a " +
          "platform with no build in ocx.lock ('ocx update', or drop it from the platforms " +
@@ -176,7 +183,9 @@ SYSEXIT_HINTS = {
          "registry's index lists it), or the tag exists but has no build for the requested " +
          "platform — drop it from the platforms list; or a file named explicitly (the " +
          "project's ocx.toml, config, a blob dir) does not exist; or the package has no " +
-         "signature a trust policy requires — " + UNVERIFIED_ROUTE),
+         "signature a trust policy requires (a registry with neither the OCI Referrers API nor " +
+         "a referrers fallback tag reads as unsigned): ask the publisher to sign it, or use a " +
+         "registry that serves referrers; " + UNVERIFIED_ROUTE),
     80: ("authentication failed — the registry rejected the credentials for this reference (401 " +
          "or 403), a proxy refused the tunnel (407), or a credential helper failed; run " +
          "'ocx login <registry>', or fix the OCX_AUTH_<registry>_* variables, the proxy " +
@@ -184,15 +193,16 @@ SYSEXIT_HINTS = {
     81: ("blocked by policy — a local policy refused the operation: offline or frozen mode " +
          "(OCX_OFFLINE, OCX_FROZEN, or an `index` declaration, which vendors frozen), an index " +
          "catalog past its validity window, a registry that requires index-declared " +
-         "publishers where the package declares none, or ocx.policy(allow_unverified = " +
-         "True) where the system config requires signatures for the registry (only an " +
-         "operator can lift that)"),
-    82: ("unsupported — this ocx or the registry cannot do what the configuration asks, and " +
-         "retrying does not help: a signing key backend ocx does not implement, a registry " +
-         "with neither the OCI Referrers API nor a referrers fallback tag, or an index " +
-         "publisher entry, config document or patch rule that needs a newer ocx; " +
-         "point the trust configuration at a backend or registry that supports it, or " +
-         "upgrade ocx (ocx.download(version = '…') or rules_ocx)"),
+         "publishers where the package declares none, a config document or patch rule set " +
+         "that needs a signature from a signer a policy allows and has none (sign the document " +
+         "or add a `[[trust.policy]]` that covers it; ocx.policy(allow_unverified = True) does " +
+         "not apply to a document), or ocx.policy(allow_unverified = True) where the system " +
+         "config requires signatures for the registry (only an operator can lift that)"),
+    82: ("unsupported — this ocx cannot do what the configuration asks, and retrying does not " +
+         "help: a signing key backend ocx does not implement, or an index publisher entry, " +
+         "config document or patch rule that needs a newer ocx; point the trust " +
+         "configuration at a backend ocx implements, or upgrade ocx " +
+         "(ocx.download(version = '…') or rules_ocx)"),
 }
 
 # Extra attempts granted to a sysexit 75 even when the caller asked for none.

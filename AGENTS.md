@@ -111,8 +111,9 @@ package manager (https://ocx.sh, source at `../ocx`).
 4. Every sysexit **reachable from a repository rule** (table in the CLI
    contract section) maps to a fail() naming the user-fixable action, or the
    condition to check, and the exact command where one exists; 75 is retried
-   before it ever reaches a fail(). 83 to 87 are numbers ocx never assigns and
-   88 is raised only by `--check`, which no rule runs: none has an entry.
+   before it ever reaches a fail(). 83 to 87 are retired numbers
+   (`ocx_exit::RETIRED`) and 88 is raised only by `--check`, which no rule
+   runs: none has an entry.
 5. Managed config is hint-only — never run `ocx config setup/update` from a
    repo rule, and likewise never `ocx self setup`, nor `ocx shell allow` /
    `ocx shell revoke`, which write and delete the per-project consent stamp
@@ -145,10 +146,14 @@ package manager (https://ocx.sh, source at `../ocx`).
   maps each code a repository rule can reach to a `fail()` naming the
   user-fixable action:
   - 64 usage: an identifier or platform that does not parse, a group or
-    binding ocx.toml does not hold.
+    binding ocx.toml does not hold, a Sigstore `rekor_url` ocx refuses
+    (`invalid_endpoint_url`), a flag ocx names as removed (`removed_spelling`:
+    an ocx newer than this rules_ocx knows, so move the ocx pin or rules_ocx).
   - 65 data: `lock_stale`, a yanked release, a digest mismatch, a layer or
     link ocx refuses to vendor, a signature or certificate chain that does not
-    verify, an extra CA file with no certificate.
+    verify (`signature_invalid`, `cert_chain_invalid`: report it to the
+    publisher or do not use the package, never `allow_unverified`), an extra
+    CA file with no certificate.
   - 69 unavailable: a TLS certificate refusal, a registry or index error that
     is not transient, a transparency log that refuses to serve its public key
     (a refused certificate or a 4xx answer).
@@ -158,25 +163,32 @@ package manager (https://ocx.sh, source at `../ocx`).
     not answer. The only retryable code
     (`error.retryable` is true for kind `temp_fail` alone); retried twice.
   - 77 permission: an OS refusal; a certificate identity, issuer or index
-    publisher mismatch; an unsigned document where a signature is required.
-    A registry 403 and a proxy 407 are 80.
+    publisher mismatch (`identity_mismatch`, `issuer_mismatch`,
+    `publisher_mismatch`: correct the identity or issuer the policy expects, or
+    do not use the package). A registry 403 and a proxy 407 are 80.
   - 78 config: `lock_missing`, `no_host_platform_manifest`, an unsynced
     required managed config, a trust root or policy ocx cannot load, a private
     registry address, an invalid or retired `OCX_*` / `RUST_LOG` / `OCX_LOG_*`
     value (`invalid_env`, `retired_env`: ocx names the variable and exits
     before any command), a registry user variable without its token.
   - 79 not found: a missing reference, a tag with no build for the platform, a
-    named file, no signatures found.
+    named file, no signatures found (also a registry without the OCI Referrers
+    API: verification reads it as unsigned).
   - 80 auth: a registry 401 / 403, a proxy 407, a credential helper failure.
   - 81 blocked by policy: offline, frozen, an expired index catalog,
-    `publishers_required`, `no_verify_refused` (`allow_unverified` against a
-    system config that requires signatures).
+    `publishers_required`, `document_signature_required` (a config document or
+    patch rule set without a signature a policy allows: sign it or add a
+    policy; `allow_unverified` does not apply to a document), `no_verify_refused`
+    (`allow_unverified` against a system config that requires signatures).
   - 82 unsupported, retrying never helps: `unsupported_key_backend`,
-    `referrers_unsupported`, `config_requires_newer_ocx`,
-    `publishers_unrecognized`, `index_publishers_unrecognized`,
-    `patch_rule_unsupported`.
-  - `ocx.policy(allow_unverified = True)` is offered on 69, 77 and 79, where a
-    failed verification lands.
+    `config_requires_newer_ocx`, `publishers_unrecognized`,
+    `index_publishers_unrecognized`, `patch_rule_unsupported`.
+    `referrers_unsupported` is absent: only the write path raises it.
+  - `ocx.policy(allow_unverified = True)` is offered last, after the fix, on
+    69, 77 and 79, where a failed verification lands. It skips verification
+    for every package of the build, and a system config that requires
+    signatures refuses it (81). A signature that does not verify (65) and a
+    document (81) never get it.
 - Config precedence: system (`/etc/ocx/config.toml`) → user config dir →
   `$OCX_HOME/config.toml` → managed-config snapshot → `OCX_CONFIG` →
   `--config`. The scratch `OCX_HOME` removes the last two `$OCX_HOME` tiers
