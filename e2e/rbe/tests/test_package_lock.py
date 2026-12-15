@@ -202,7 +202,7 @@ def test_offline_fresh_tag_names_the_fix(lockrig) -> None:
 @pytest.mark.parametrize(("fault", "text"), [
     ("two_roots", f"rules_ocx: '{H}': ocx package vendor reported 2 roots; a package needs exactly one"),
     ("index_digest", f"rules_ocx: the tag of '{H}' moved while it was resolved; run the update again"),
-], ids=["x2-two-roots", "x3-two-indexes"])  # fmt: skip
+], ids=["two-roots", "two-indexes"])  # fmt: skip
 def test_vendor_shape_errors(lockrig, fault: str, text: str) -> None:
     lockrig.push("1.0", "tool v1", platforms=(P, LOCK_MUSL))
     ws = lockrig.workspace(pkg_decl(H, lockrig.ident("1.0"), platforms=(P, LOCK_MUSL)), {H: [P, LOCK_MUSL]}, fault=fault)

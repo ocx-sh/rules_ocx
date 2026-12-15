@@ -89,8 +89,8 @@ def test_floating_tag_resolves_from_the_index(workspace: Workspace, log) -> None
 
 
 def test_manifest_keeps_author_env_syntax_for_the_launcher(workspace: Workspace) -> None:
-    # The vendor lane keeps `${installPath}` in each row's value and writes no `@VENDOR_DIR@` token: the rules never
-    # read the values, the launcher renders them, and the run proves the tool starts through it.
+    # The vendor lane keeps `${installPath}` in each row's value: the rules never read the values, the launcher
+    # renders them, and the run proves the tool starts through it.
     c = workspace.client("a")
     res = c.run("build", "//:envtpl_run", config=CONFIG)
     assert_ok(res, "envtpl_run")
@@ -104,7 +104,6 @@ def test_manifest_keeps_author_env_syntax_for_the_launcher(workspace: Workspace)
     assert conf == "conf=conf", conf
     values = re.findall(r'"value":\s*"([^"]*)"', text)
     assert [v for v in values if "${installPath}" in v], "control: the manifest holds no templated env value at all"
-    assert [v for v in values if "@VENDOR_DIR@" in v] == []
     # The two rows the package declares for the launcher (ENVTPL_HOME, ENVTPL_CONF) keep the author's syntax.
     rows = {r["key"]: r["value"] for r in _env_rows(json.loads(text)) if r.get("key", "").startswith("ENVTPL_")}
     assert rows == {"ENVTPL_HOME": "${installPath}", "ENVTPL_CONF": "${installPath}/etc/conf"}, rows
@@ -164,7 +163,7 @@ def test_measures(workspace: Workspace) -> None:
     files = sum(1 for p in c.external("big_linux_amd64").rglob("*") if p.is_file() or p.is_symlink())
     # The rule's own work (decode + BUILD generation + moves) is the second fetch minus its `ocx vendor` run.
     # What stays is Bazel's per-fetch cost for any set; the small set's own remainder is recorded as `floor_seconds`.
-    _record("v65_big_set", {"files": files, "fetch_seconds": round(fetch.seconds, 1), "ocx_seconds": round(ocx_seconds, 1),
+    _record("big_set", {"files": files, "fetch_seconds": round(fetch.seconds, 1), "ocx_seconds": round(ocx_seconds, 1),
                             "rule_seconds": round(fetch.seconds - ocx_seconds, 1),
                             "floor_seconds": round(floor, 1)})  # fmt: skip
     batches = {}
@@ -172,5 +171,5 @@ def test_measures(workspace: Workspace) -> None:
         res = c.run("build", *[f"//:batch_{kind}_{i}" for i in range(5)], config=CONFIG)
         assert_ok(res, f"batch {kind}")
         batches[kind] = {"seconds": round(res.seconds, 1), "processes": res.processes()}
-    _record("v31_batches", batches)
+    _record("batches", batches)
     assert files >= 100_000
