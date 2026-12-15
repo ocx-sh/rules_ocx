@@ -170,25 +170,31 @@ def test_snapshot_refresh_invalidates_the_fact(lockrig) -> None:
     assert _pin(ws) == second[P] != first[P]
 
 
-def test_clean_checkout_without_the_derived_catalog_matches_the_lock(lockrig) -> None:
+@pytest.mark.parametrize("hubs", [(H,), (H, "lk2")], ids=["one-declaration", "two-declarations"])
+def test_clean_checkout_without_the_derived_catalog_matches_the_lock(lockrig, hubs) -> None:
     """ocx completes a published snapshot's derived catalog (`<registry>/c/index.json`) during a resolve, so the fact
-    records the snapshot after it: a checkout without the catalog resolves, completes it and matches the lock.
+    records the snapshot after the last resolve: a checkout without the catalog resolves, completes it and matches the lock.
+    Declarations that share the snapshot behave like one: they take one watched walk of the directory and record one state.
 
-    The snapshot is the committed `examples/package/index` (ocx.sh): a registry the rig pushes to is derived and gets no catalog."""
+    The snapshot is the committed `examples/package/index` (ocx.sh), which holds one package: every declaration names it.
+    A registry the rig pushes to is derived and gets no catalog."""
     plat = "linux/amd64"
-    ws = lockrig.workspace(pkg_decl(H, "ocx.sh/jqlang/jq:latest", (plat,), index='"//:index"'), {H: [plat]})
+    decls = "".join(pkg_decl(hub, "ocx.sh/jqlang/jq:latest", (plat,), index='"//:index"') for hub in hubs)
+    ws = lockrig.workspace(decls, {hub: [plat] for hub in hubs})
     shutil.copytree(ROOT / "examples" / "package" / "index", ws.path / "index", ignore=shutil.ignore_patterns("c"))
     with (ws.path / "BUILD.bazel").open("a") as build:
         build.write('exports_files(["index"])\n')
     assert_ok(hub_query(ws.client("a"), H), "first resolution")
-    assert_ok(hub_query(ws.client("b"), H), "second resolution, the snapshot now holds its catalog")
+    n = len(ws.ocx_calls())
+    assert_ok(hub_query(ws.client("b"), H), "second run, the snapshot holds its catalog")
+    assert resolve_calls(ws, n) == [], "every fact records the snapshot with its catalog"
     catalogs = list((ws.path / "index").glob("*/c/index.json"))
     assert len(catalogs) == 1, "control: a resolve writes the catalog"
     lock = (ws.path / "MODULE.bazel.lock").read_bytes()
     shutil.rmtree(catalogs[0].parent)
     n = len(ws.ocx_calls())
     assert_ok(hub_query(ws.client("clean"), H, lockfile="error"), "clean checkout, error mode")
-    assert resolve_calls(ws, n), "control: the checkout without the catalog resolves"
+    assert len(resolve_calls(ws, n)) == len(hubs), "control: the checkout without the catalog costs one resolve per declaration"
     assert catalogs[0].is_file(), "the resolve completes the snapshot"
     assert (ws.path / "MODULE.bazel.lock").read_bytes() == lock
 

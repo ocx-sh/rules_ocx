@@ -151,7 +151,9 @@ _package = tag_class(
                   "frozen to the snapshot. Commit the directory whole, as ocx leaves it: a " +
                   "resolve completes the catalog ocx derives for a published registry " +
                   "(`<registry>/c/index.json`), and a checkout without it costs one ocx run " +
-                  "before it matches the lock.",
+                  "per declaration before it matches the lock. Declarations that share a " +
+                  "directory behave like one: each fact records the snapshot after the last " +
+                  "resolve of the evaluation.",
         ),
         "no_config": attr.bool(
             default = False,
@@ -199,7 +201,8 @@ def _snapshot_files(mctx, tag, watch = True):
     files). A missing directory is watched too and reads as empty, so the fact
     misses and ocx reports the missing index. A walk with `watch = False`
     reads the files without registering them: Bazel fails a build that watches
-    a path whose state changed since the first walk of the same evaluation.
+    a path whose state changed after the first walk of the same evaluation, so a
+    directory gets one watched walk before any resolve and one unwatched walk after.
     """
     root = mctx.path(tag.index)
     if not root.exists:
@@ -345,6 +348,9 @@ def _ocx_impl(module_ctx):
         print(warning)  # buildifier: disable=print
     declarations = []
     update_files = {}
+    watched = {}  # snapshot directory -> its one watched walk of this evaluation
+    missed = {}  # fact key -> an index declaration whose fact records the snapshot after the last resolve
+    outcomes = []  # (key, name, kind, stored) of every declaration, for the result lines
 
     for mod in module_ctx.modules:
         for tier, tags in [("project", mod.tags.project), ("package", mod.tags.package)]:
@@ -384,7 +390,10 @@ def _ocx_impl(module_ctx):
                 lock_text = module_ctx.read(tag.ocx_lock) if tier == "project" else ""
                 key = fact_key(struct(kind = kind, name = tag.name))
                 stored = module_ctx.facts[key] if key in module_ctx.facts else None
-                snapshot = _snapshot_files(module_ctx, tag) if kind == "index" else None
+                index_dir = str(module_ctx.path(tag.index)) if kind == "index" else ""
+                if index_dir and index_dir not in watched:
+                    watched[index_dir] = _snapshot_files(module_ctx, tag)
+                snapshot = watched.get(index_dir)
                 fact_tag = _tag_struct(tier, kind, tag, lock_text, snapshot)
 
                 hit = fact_hit(fact_tag, stored, update)
@@ -409,18 +418,12 @@ def _ocx_impl(module_ctx):
                             if root.error:
                                 fail(root.error)
                             pins[platform] = root.digest
-                    value = fact_value(
-                        fact_tag,
-                        kind,
-                        {p: [list(row) for row in m.rows] for p, m in zip(tag.platforms, manifests)},
-                        pins,
-                        # Walk again: ocx completes the snapshot's derived catalog during a resolve, and the
-                        # fact records the snapshot as it leaves it, or a checkout holding the catalog misses.
-                        _snapshot_files(module_ctx, tag, watch = False) if kind == "index" else None,
-                    )
+                    tools = {p: [list(row) for row in m.rows] for p, m in zip(tag.platforms, manifests)}
+                    value = fact_value(fact_tag, kind, tools, pins)
+                    if kind == "index":
+                        missed[key] = struct(tag = tag, index_dir = index_dir, fact_tag = fact_tag, tools = tools, pins = pins)
                 new_facts[key] = value
-                for line in result_lines(tag.name, kind, stored, value, update):
-                    print(line)  # buildifier: disable=print
+                outcomes.append((key, tag.name, kind, stored))
 
                 fact = fact_decode(value)
                 if fact == None:
@@ -488,6 +491,17 @@ def _ocx_impl(module_ctx):
                     ]:
                         if label:
                             update_files["{}:{}".format(tag.name, suffix)] = label
+
+    # A resolve changes the snapshot (ocx completes its derived catalog), so a declaration that missed records
+    # the snapshot after the last resolve, one unwatched walk per directory: declarations sharing it agree.
+    final = {}
+    for key, miss in missed.items():
+        if miss.index_dir not in final:
+            final[miss.index_dir] = _snapshot_files(module_ctx, miss.tag, watch = False)
+        new_facts[key] = fact_value(miss.fact_tag, "index", miss.tools, miss.pins, final[miss.index_dir])
+    for key, name, kind, stored in outcomes:
+        for line in result_lines(name, kind, stored, new_facts[key], update):
+            print(line)  # buildifier: disable=print
 
     # Lazy: a repository is generated only when an `update` target is built.
     ocx_update_repo(
