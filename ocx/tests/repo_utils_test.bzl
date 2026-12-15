@@ -550,7 +550,7 @@ _HINT_CAUSES = [
 ]
 
 # The route a failed verification offers, and the codes where one lands: the
-# transparency log that stays down (69) and a missing signature (79). It sits in
+# transparency log that refuses to serve its key (69) and a missing signature (79). It sits in
 # the last clause, which opens with the one cause it answers, after that cause's
 # fix, and says it covers the whole build. The other causes of the same code, and
 # the OS-refusal and signer-mismatch causes of 77, carry none.
@@ -558,7 +558,7 @@ _UNVERIFIED_ROUTE = "as a last resort, ocx.policy(allow_unverified = True)"
 _UNVERIFIED_SCOPE = "accepts unverified content for every package of the build"
 _UNVERIFIED_CAVEAT = "(a system config that requires signatures refuses it with exit 81)"
 _UNVERIFIED_CODES = {
-    69: "for a log that stays down, ",
+    69: "for a log that refuses to serve its key, ",
     79: "for a missing signature, ",
 }
 

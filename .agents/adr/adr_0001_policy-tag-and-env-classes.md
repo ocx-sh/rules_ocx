@@ -296,9 +296,12 @@ env-only. They are site settings, a corporate mirror is per machine and not per
   file the watch silently covers nothing. Mitigation: `.claude/rules/starlark.md`
   names the carve-out, and the `update-dist` skill re-verifies the layout on
   every ocx bump.
-- *Transport variables stay ambient.* `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES`
-  and `OCX_EXTRA_CA_CERTS` can route a fetch at a host of the environment's
-  choosing. Mitigation: digest-pinned references, and a system config that
+- *Transport and trust variables stay ambient.* `OCX_MIRRORS`,
+  `OCX_INSECURE_REGISTRIES` and `OCX_EXTRA_CA_CERTS` can route a fetch at a host
+  of the environment's choosing; so can the proxy variables (`HTTPS_PROXY`,
+  `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`), and on Linux `SSL_CERT_FILE` /
+  `SSL_CERT_DIR` change the host trust store. Bazel does not know the last two
+  groups, so a change does not refetch. Mitigation: digest-pinned references, and a system config that
   locks the host settings, which `no_config` keeps.
 - *An ambient `OCX_CONFIG` or user config can supply a `[sigstore]` table.*
   Mitigation: `no_config = True` with a `config` file that carries the table.

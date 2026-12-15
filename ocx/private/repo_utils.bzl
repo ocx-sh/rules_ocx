@@ -110,7 +110,7 @@ CONFIG_TAIL = ("; if the error above names a setting instead, ocx refused it —
 
 # `ocx.policy(allow_unverified = True)` sets OCX_NO_VERIFY, which skips verification for
 # every package of the build, so a hint offers it only in the clause naming the one cause
-# it answers (a log that stays down, 69; a missing signature, 79), never for an OS refusal,
+# it answers (a log that refuses to serve its key, 69; a missing signature, 79), never for an OS refusal,
 # a signer mismatch (77) or a missing reference (79), where a safer action exists. A system
 # config that requires signatures refuses it (81); a signature that fails (65) never gets it.
 UNVERIFIED_ROUTE = ("as a last resort, ocx.policy(allow_unverified = True) in MODULE.bazel " +
@@ -154,7 +154,7 @@ SYSEXIT_HINTS = {
          "proxy, export OCX_EXTRA_CA_CERTS or set extra_ca_certs in config.toml), or the " +
          "transparency log refuses to serve its public key (a refused certificate or a 4xx " +
          "answer: check the log's URL and certificate); check network, OCX_MIRRORS, and the " +
-         "index; for a log that stays down, " + UNVERIFIED_ROUTE),
+         "index; for a log that refuses to serve its key, " + UNVERIFIED_ROUTE),
     74: ("io error — a local read or write failed (disk full, or a denied filesystem " +
          "operation); check disk space and permissions on Bazel's output base, and that every " +
          "file the configuration names is readable: an OCX_EXTRA_CA_CERTS / extra_ca_certs " +
@@ -352,8 +352,8 @@ CONFIG_ATTRS = {
               "host's discovered config — not the project ocx.toml. Sets OCX_CONFIG for " +
               "every invocation, overriding an ambient one, and the file is watched. " +
               "A `[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root, and a " +
-              "`[[trust.policy]]` in it verifies every fetch of the declaration, which is " +
-              "where a build that relies on a policy puts it. Bazel watches this file and " +
+              "`[[trust.policy]]` in it verifies the fetches of the packages its scope " +
+              "covers, which is where a build that relies on a policy puts it. Bazel watches this file and " +
               "nothing it points at, so prefer the inline forms `trusted_root_json`, " +
               "`extra_ca_certs_pem` and `key_pem` over their path forms. " +
               "The path may not contain the OCX_CONFIG list separator (`:`, `;` on Windows), " +

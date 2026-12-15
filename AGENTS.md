@@ -237,7 +237,7 @@ newer only.
     `referrers_unsupported` is absent: only the write path raises it.
   - `ocx.policy(allow_unverified = True)` is offered only in the clause that
     names the cause it answers, after that cause's fix: a transparency log that
-    stays down (69) and a package with no signature (79). An OS refusal or a
+    refuses to serve its key (69) and a package with no signature (79). An OS refusal or a
     signer mismatch (77), a missing reference, tag or platform (79) and the
     other causes of 69 carry none: a safer action exists, or it would not help.
     It skips verification for every package of the build, and a system config

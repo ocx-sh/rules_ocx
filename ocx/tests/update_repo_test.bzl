@@ -4,7 +4,7 @@
 """Unit tests for ocx/private/update_repo.bzl (argument quoting, env, targets, eligibility)."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//ocx/private:update_repo.bzl", "has_update_target", "in_main_repo", "quote_arg", "update_args", "update_build_content", "update_env")
+load("//ocx/private:update_repo.bzl", "has_update_target", "in_main_repo", "quote_arg", "update_args", "update_build_content", "update_config_error", "update_env")
 
 def _quote_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -35,6 +35,16 @@ def _env_test_impl(ctx):
     asserts.equals(env, "/w/c.toml", both["OCX_CONFIG"], "a declared config outranks the blank")
     asserts.equals(env, "1", both["OCX_NO_VERIFY"], "allow_unverified")
     asserts.equals(env, "1", both["OCX_ALLOW_YANKED"], "allow_yanked")
+    return unittest.end(env)
+
+def _config_error_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, "", update_config_error("p", "", False), "no config")
+    asserts.equals(env, "", update_config_error("p", "/w/c.toml", False), "plain path")
+    asserts.equals(env, "", update_config_error("p", "C:\\w\\c.toml", True), "Windows drive colon is no separator")
+    refused = update_config_error("p", "/w/a:b.toml", False)
+    asserts.true(env, "'p'" in refused and "/w/a:b.toml" in refused, "`:` splits on POSIX: '{}'".format(refused))
+    asserts.true(env, update_config_error("p", "C:\\w\\a;b.toml", True), "`;` splits on Windows")
     return unittest.end(env)
 
 def _args_test_impl(ctx):
@@ -96,6 +106,7 @@ def _main_repo_test_impl(ctx):
 
 quote_test = unittest.make(_quote_test_impl)
 env_test = unittest.make(_env_test_impl)
+config_error_test = unittest.make(_config_error_test_impl)
 args_test = unittest.make(_args_test_impl)
 build_test = unittest.make(_build_test_impl)
 eligibility_test = unittest.make(_eligibility_test_impl)
@@ -107,4 +118,4 @@ def update_repo_test_suite(name):
     Args:
         name: name of the test suite target.
     """
-    unittest.suite(name, quote_test, env_test, args_test, build_test, eligibility_test, main_repo_test)
+    unittest.suite(name, quote_test, env_test, config_error_test, args_test, build_test, eligibility_test, main_repo_test)

@@ -11,7 +11,7 @@ declaration whose snapshot does, get one: those are the files `ocx` may write.
 Not reproducible: the arguments hold absolute paths of this machine.
 """
 
-load(":repo_utils.bzl", "OCX_ENV_CLASSES")
+load(":repo_utils.bzl", "OCX_ENV_CLASSES", "path_list_entry_error")
 
 visibility(["//ocx", "//ocx/tests"])
 
@@ -80,6 +80,23 @@ def update_env(no_config, config, allow_unverified, allow_yanked):
     env["OCX_NO_VERIFY"] = "1" if allow_unverified else "0"
     env["OCX_ALLOW_YANKED"] = "1" if allow_yanked else "0"
     return env
+
+def update_config_error(name, config, is_windows):
+    """The refusal of a declared `config` path ocx would split inside OCX_CONFIG (pure).
+
+    The same check the vendor runs apply: OCX_CONFIG is a path list, so a
+    separator in the file's path would name two files.
+
+    Args:
+        name: the declaration, for the message.
+        config: absolute path of the declared config file, or "".
+        is_windows: host flag.
+
+    Returns:
+        error string, "" when there is nothing to refuse.
+    """
+    err = path_list_entry_error("OCX_CONFIG", "config", config, is_windows) if config else ""
+    return "rules_ocx: '{}': {}".format(name, err) if err else ""
 
 def update_args(kind, path, identifier, groups, bindings):
     """The baked arguments of one update target (pure; unquoted).
@@ -181,6 +198,10 @@ def _ocx_update_repo_impl(rctx):
         else:
             path = str(rctx.path(files[name + ":index"]))
         config = files.get(name + ":config")
+        config_path = str(rctx.path(config)) if config != None else ""
+        config_error = update_config_error(name, config_path, "windows" in rctx.os.name.lower())
+        if config_error:
+            fail(config_error)
         planned = update_args(d["kind"], path, d["identifier"], d["groups"], d["bindings"])
         if planned.error:
             fail("rules_ocx: '{}': {}".format(name, planned.error))
@@ -189,7 +210,7 @@ def _ocx_update_repo_impl(rctx):
             args = planned.args,
             env = update_env(
                 d["no_config"],
-                str(rctx.path(config)) if config != None else "",
+                config_path,
                 d["allow_unverified"],
                 d["allow_yanked"],
             ),

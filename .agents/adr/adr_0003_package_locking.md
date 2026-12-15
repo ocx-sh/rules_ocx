@@ -298,7 +298,7 @@ A failed `ocx` run fails with the run, its exit code and stderr, then the hint o
 
 Any other exit code carries only its generic hint. In particular a set fetch that exits 65 gets no manifest-gone hint: a full vendor refuses a package whose content ocx cannot lay out where the `--manifest-only` run succeeded, and ocx's own text names the cause. rules_ocx does not retry it and does not change the fact; the publisher corrects the package.
 
-`ocx.policy(allow_unverified = True)` is offered only as the last text of the hints for 69, 77 and 79, never for a signature that does not verify (65) or a document (81).
+`ocx.policy(allow_unverified = True)` is offered only as the last text of the hints for 69 and 79, never for a signature that does not verify (65) or a document (81).
 
 ### Offline
 
