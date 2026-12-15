@@ -316,6 +316,29 @@ def vendor_failure(args, code, stderr, kind = "", hub = ""):
         text += "\nhint: the platform manifest MODULE.bazel.lock pins for '{}' may be gone from the registry; {}".format(hub, fix)
     return text
 
+_TAG_OFFLINE_CODES = [69, 75, 81]
+
+def manifest_only_hint(kind, code, tag):
+    """The extra hint of a failed manifest-only run of a `tag` or `index` declaration (pure).
+
+    A `tag` answers 69, 75 and 81 (the registry is unreachable or offline); an
+    `index` answers 81 (the snapshot has no entry). Any other code, and any
+    other kind, names its own cause, which the hint would hide.
+
+    Args:
+        kind: the declaration kind.
+        code: the exit code of the run.
+        tag: the tag instance (name; for an `index` also index and package).
+
+    Returns:
+        the hint text, or "".
+    """
+    if kind == "tag" and code in _TAG_OFFLINE_CODES:
+        return "MODULE.bazel.lock holds no digests for '{}'; resolve the tag once online and commit MODULE.bazel.lock, pin a digest in the identifier, or give the package an index snapshot".format(tag.name)
+    if kind == "index" and code == 81:
+        return "the index snapshot {} has no entry for {}; run bazel run @{}//:update".format(tag.index, tag.package, tag.name)
+    return ""
+
 def _path_flag(rctx, label):
     """Absolute path of a label attr, watched so an edit refetches."""
     path = rctx.path(label)

@@ -24,7 +24,7 @@ load("//ocx/private:facts.bzl", "declaration_kind", "fact_decode", "fact_hit", "
 load("//ocx/private:hub.bzl", "hub_platform_error", "ocx_hub_repo")
 load("//ocx/private:platforms.bzl", "host_info", "platform_constraints", "slug")
 load("//ocx/private:repo_utils.bzl", "POLICY_ATTRS", "policy_kwargs", "resolve_policy", "run_ocx")
-load("//ocx/private:set_repo.bzl", "ocx_set_repo", "vendor_args")
+load("//ocx/private:set_repo.bzl", "manifest_only_hint", "ocx_set_repo", "vendor_args")
 load("//ocx/private:update_repo.bzl", "has_update_target", "ocx_update_repo")
 load("//ocx/private:vendor_manifest.bzl", "parse_manifest", "tag_name_error")
 load("//ocx/private:versions.bzl", "DEFAULT_OCX_VERSION", "MIN_OCX_VERSION")
@@ -195,22 +195,6 @@ def _snapshot_files(mctx, tag):
         fail(inputs.error)
     return inputs.files
 
-def _hint(kind, tag):
-    """The hint of a failed resolve of a `tag` or `index` declaration: exit code -> text.
-
-    A `tag` answers 69, 75 and 81 (the registry is unreachable or offline); an
-    `index` answers 81 (the snapshot has no entry).
-    """
-
-    def hint(code):
-        if kind == "tag" and code in [69, 75, 81]:
-            return "MODULE.bazel.lock holds no digests for '{}'; resolve the tag once online and commit MODULE.bazel.lock, pin a digest in the identifier, or give the package an index snapshot".format(tag.name)
-        if kind == "index" and code == 81:
-            return "the index snapshot {} has no entry for {}; run bazel run @{}//:update".format(tag.index, tag.package, tag.name)
-        return ""
-
-    return hint
-
 def _resolve(mctx, binary, host, policy, tier, kind, tag, lock_text, attempt = ""):
     """Runs `ocx vendor --manifest-only` once per platform.
 
@@ -270,7 +254,7 @@ def _resolve(mctx, binary, host, policy, tier, kind, tag, lock_text, attempt = "
             fail(built.error)
         argv = resolve_args(kind, built.args)
         env = manifest_env(str(mctx.path(scratch + "/home")), config, tag.no_config, policy.allow_unverified, policy.allow_yanked)
-        run_ocx(mctx, binary, argv, env, "ocx vendor --manifest-only for '{}'".format(platform), host.is_windows, _hint(kind, tag))
+        run_ocx(mctx, binary, argv, env, "ocx vendor --manifest-only for '{}'".format(platform), host.is_windows, lambda code: manifest_only_hint(kind, code, tag))
         text = mctx.read(out.get_child("manifest.json"), watch = "no")
         parsed = parse_manifest(text, manifest_only = True)
         if parsed.error:

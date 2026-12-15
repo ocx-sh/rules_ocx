@@ -4,8 +4,8 @@
 """Unit tests for ocx/private/set_repo.bzl."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("//ocx/private:repo_utils.bzl", "make_isolated_ocx_env")
-load("//ocx/private:set_repo.bzl", "build_file_content", "cross_check", "launcher_error", "link_error", "package_pinned", "reserved_moves", "vendor_args", "vendor_failure", "walk_files")
+load("//ocx/private:repo_utils.bzl", "SYSEXIT_HINTS", "make_isolated_ocx_env")
+load("//ocx/private:set_repo.bzl", "build_file_content", "cross_check", "launcher_error", "link_error", "manifest_only_hint", "package_pinned", "reserved_moves", "vendor_args", "vendor_failure", "walk_files")
 load("//ocx/private:set_rules.bzl", "OcxSetInfo", "make_ocx_tool_rule", "ocx_set", "ocx_set_toolchain")
 load("//ocx/private:vendor_manifest.bzl", "parse_manifest")
 load(":testdata/vendor_manifest_example.bzl", "EXAMPLE")
@@ -409,7 +409,35 @@ walk_test = unittest.make(_walk_test_impl)
 launcher_error_test = unittest.make(_launcher_error_test_impl)
 manifest_only_args_test = unittest.make(_manifest_only_args_test_impl)
 pinned_test = unittest.make(_pinned_test_impl)
+def _manifest_only_hint_test_impl(ctx):
+    env = unittest.begin(ctx)
+    tag = struct(name = "jq", index = "//snap:index", package = "ocx.sh/jq:1")
+
+    # Which (kind, code) pairs earn the extra hint: spelled out here, so the
+    # gate of the function cannot widen or narrow without this list moving.
+    gated = {
+        "tag": [69, 75, 81],
+        "index": [81],
+        "pinned": [],
+        "project": [],
+    }
+    fragment = {
+        "tag": "MODULE.bazel.lock holds no digests for 'jq'; resolve the tag once online",
+        "index": "the index snapshot //snap:index has no entry for ocx.sh/jq:1; run bazel run @jq//:update",
+    }
+
+    # Every code a hint exists for, plus the unclassified failure and a code no table holds.
+    for kind, codes in gated.items():
+        for code in sorted(SYSEXIT_HINTS.keys()) + [1, 2, 99]:
+            got = manifest_only_hint(kind, code, tag)
+            if code in codes:
+                asserts.true(env, fragment[kind] in got, "{} exit {}: the hint".format(kind, code))
+            else:
+                asserts.equals(env, "", got, "{} exit {}: no hint".format(kind, code))
+    return unittest.end(env)
+
 failure_test = unittest.make(_failure_test_impl)
+manifest_only_hint_test = unittest.make(_manifest_only_hint_test_impl)
 vendor_args_test = unittest.make(_vendor_args_test_impl)
 
 _SET = "ocx/tests/testdata/set/"
@@ -536,6 +564,7 @@ def set_repo_test_suite(name):
         manifest_only_args_test,
         pinned_test,
         failure_test,
+        manifest_only_hint_test,
         vendor_args_test,
         isolated_env_test,
         root_digest_test,
