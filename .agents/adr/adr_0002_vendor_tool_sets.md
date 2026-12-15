@@ -3,7 +3,7 @@
 ## Metadata
 
 **Status:** Accepted
-**Date:** 2026-11-26
+**Date:** 2026-12-15
 **Deciders:** owner
 **Issue/Ticket:** N/A
 **Related PRD:** N/A
@@ -12,7 +12,7 @@
       golden path
 - [ ] OR the deviation is justified in the Rationale section below
 **Domain Tags:** integration, infrastructure
-**Supersedes:** adr_0001 in part (the fetch path; the policy tag and env-class decisions stand)
+**Supersedes:** N/A
 **Superseded By:** N/A
 
 ## Context
@@ -21,15 +21,19 @@ rules_ocx provisions tools through the `ocx` binary and never re-implements OCX 
 A tool must run in a local action and on a remote executor that has no network, no `ocx` and no `OCX_HOME`.
 The ruleset needs one stable thing to read from `ocx`, so that a change in how `ocx` stores packages or reports state cannot break it.
 
-`ocx vendor` writes that thing for one platform: the package files, one native launcher per tool and a `manifest.json` (`schema_version` 2, ADR 0003).
-The manifest lists packages, tools, links, the environment each tool needs and the platforms available.
+`ocx vendor` writes that thing for one platform: the package files, one native launcher per tool and a `manifest.json` (`schema_version` 1).
+The manifest is the inspect report for the selection plus a `vendor` object that says what was written to disk.
+It lists the packages, the tools, the symlinks and hard links, the launchers and the platform.
+
+`ocx vendor` and `ocx package vendor` are experimental in ocx 0.7: they may change in any 0.7.x release, and the manifest carries no compatibility baseline.
+rules_ocx therefore keeps an exact `ocx` pin and re-checks its manifest reader on every `ocx` bump.
 
 ## Decision Drivers
 
 - Remote execution: actions carry their inputs and run nothing else.
 - One document to parse, versioned, instead of several command reports.
-- Reproducibility: the tool list must be a function of `ocx.lock`, of an index snapshot, of a digest-pinned identifier, or of the platform manifest digests a fact records for a tag ([ADR 0003](adr_0003_package_locking.md)).
-- Bazel 9 is the floor.
+- Reproducibility: the tool list is a function of `ocx.lock`, of an index snapshot, of a digest-pinned identifier, or of the platform manifest digests a fact records for a tag ([ADR 0003](adr_0003_package_locking.md)).
+- Bazel 9 is the floor; module facts need it.
 
 ## Considered Options
 
@@ -64,62 +68,68 @@ The extension computes the tool list once per tag and platform with `ocx vendor 
 **Positive:**
 - Remote execution works, and a digest-pinned tool gives the same action key on every machine.
 - The ruleset parses `manifest.json` and no other `ocx` output.
-- `ocx` runs only when Bazel fetches a repository.
+- `ocx` runs only when Bazel fetches a repository, and when a user runs an update target.
 
 **Negative:**
-- The supported `ocx` is the first release that carries `ocx vendor` and later (`MIN_OCX_VERSION`). Nothing else is supported.
-- A Windows set cannot carry symlinks, because Bazel declares none there.
+- The supported `ocx` is 0.7.0 and later (`MIN_OCX_VERSION`). Nothing else is supported.
+- A Windows set cannot carry symlinks, because Bazel declares none there; a manifest that lists one on a Windows platform fails the fetch.
 - Empty directories of a package are not visible to actions on a remote executor.
 
 **Risks:**
 - A manifest with another `schema_version` fails the fetch and names both sides.
+- The vendor commands may change in a 0.7.x release. The exact pin and the reader check on every bump contain this.
 - The ruleset hard-codes the config paths it watches, and a relocated path fails open; the `update-dist` skill lists them for every bump.
 
 ## Technical Details
 
 ### Contract
 
-- `ocx vendor -o <dir> -p <platform> --omit-links [-g …] [names…]` for a project, `ocx package vendor` for a package. A package declared by tag without an index, or by digest, is vendored as `repo@<platform manifest digest>` from its fact ([ADR 0003](adr_0003_package_locking.md)).
-- Output: `manifest.json` and what it lists. The layout of ocx issue 785 is `l/NAME` (selection launchers), `p/HEX16/c/` (package content), `p/HEX16/e/NAME` (entry-point launchers), and one record file `NAME.launch` beside each launcher (JSON; `kind` is `direct` in a vendored tree). It replaces `packages/`, `selections/` and the `.direct` sidecar.
-- `manifest.json` is the one file name rules_ocx knows. The set repository moves every top-level entry of the output directory into the repository; it takes every launcher path and every record path from the manifest (`tools[].launcher_path`, `tools[].record_path`, `entrypoints[].launcher_path`, `entrypoints[].record_path`) and derives no `.exe`, no sidecar name and no directory name. The required fields are MR-1 to MR-14 of ADR 0003.
-- `_ocx_reserved` stays rules_ocx's own stash name for Bazel-reserved file names (`ocx/private/set_repo.bzl:16`); ocx never writes it.
+- A project runs `ocx vendor -o <dir> -p <platform> --symlink-mode skip --hardlink-mode copy [-g …] [names…]`; a package runs `ocx package vendor` with the same flags and the identifier. `--manifest-only` replaces the two link flags, because `ocx` refuses them beside it. A package declared by tag without an index, or by digest, is vendored as `repo@<platform manifest digest>` from its fact ([ADR 0003](adr_0003_package_locking.md)); the extension adds `--remote` to a tag's `--manifest-only` run, so a tag resolves on a fresh `OCX_HOME`.
 - Each tag declares a hub repository named by the tag and one set repository per entry of `platforms`.
-- A launcher finds its record beside the path it was started by, and its root through the runfiles tree, then through Bazel's runfiles manifest; with neither it exits 78.
+- `manifest.json` is the one file name rules_ocx knows. The set repository moves every top-level entry of the output directory into the repository and takes every path from the manifest: `vendor.launchers[].launcher_path` and `record_path`, and `vendor.packages[].package_dir`, `content_dir`, `entrypoints_dir`, `symlinks[]` (`path`, `link_target`) and `hardlinks[]` (`files`). It derives no `.exe`, no record name and no directory name.
+- The manifest holds no list of the files it wrote. The set repository finds them by walking `l/` and `p/` with `readdir`, the one layout fact it relies on. Launchers and their records sit under `l/`, package content under `p/<HEX16>/c/` and entry-point launchers under `p/<HEX16>/e/`.
+- Every path of the manifest is untrusted input. A path must be a relative, label-safe ASCII path without an empty, `.` or `..` segment (and, on Windows, without a device name or a trailing dot or space). A content directory lies inside its package directory, a record lies beside its launcher, and a symlink lies inside its content directory with a target that stays inside it, also through other declared links. A launcher or record the walk did not find, a symlink path that collides with a walked file, and a dangling link fail the fetch.
+- Link contract: `--symlink-mode skip --hardlink-mode copy`. A set holds real files only. A remote upload of a source directory follows links and sends copies, so a link `ocx` wrote into the repository would reach the executor as a copy or dangle. The symlinks are declared back from `vendor.packages[].symlinks` (see Runfiles).
+- Bazel-reserved file names (`BUILD`, `BUILD.bazel`, `MODULE.bazel`, `REPO.bazel`, `WORKSPACE`, `WORKSPACE.bazel`, `WORKSPACE.bzlmod`) cannot be source files of a package. The set repository moves each to `_ocx_reserved/<n>` and restores it as an output at its original path. `_ocx_reserved` is rules_ocx's own stash name; a vendored tree that already holds one fails the fetch.
+- Each launcher has a launch record `NAME.launch` beside it (`vendor.launchers[].record_path`). The launcher reads its record, applies the environment the record lists for the tool and starts the binary. It needs no shell, no `ocx`, no `OCX_HOME` and no network.
+- Verification stays with `ocx`: signatures, `[[trust.policy]]` and the policy tag decide inside the vendor call. rules_ocx never reads the registry itself.
+
+### Cross-check
+
+Each set repository compares its manifest with the fact recorded at module resolution: the platform, the `[name, kind]` rows of `closure.surface.interface` (`binaries[].name` and `entrypoints[].name`) and, when the fact records one, the root platform manifest digest (`packages[].digest`). A difference fails the fetch and names the fix for the declaration kind. The index digest the fact keeps comes from the first `resolution.chain[]` entry with `role` `image_index`.
 
 ### Runfiles
 
-Decision: keep the runfiles-tree lookup, and add a runfiles-manifest lookup for the case without a tree.
+Decision: the launcher finds its root through the runfiles tree and, where Bazel builds none, through the runfiles manifest.
 
 Why the lookup goes through runfiles at all:
 
 - In a `processwrapper-sandbox` action the set exists only under `TOOL.runfiles/`; `external/SET` is absent (`observed`, ocx research `research_launcher-atomic-publish-and-runfiles.md` § 5).
-- The source tree of the set repository is incomplete. Links are generated outputs declared in the set package (`ocx/private/set_rules.bzl:30-35`), so a launcher started from the source tree misses them: `npm` and `npx` fail with exit 74 there (`observed`, same § 5). Bazel-reserved file names are moved to `_ocx_reserved/<n>` and restored as outputs at their original path (`set_rules.bzl:37-44`), so they too exist only in the outputs.
+- The source tree of the set repository is incomplete. Links are generated outputs declared in the set's own package (`ocx/private/set_rules.bzl`) with `declare_symlink`, never as `root_symlinks` of another repository's rule, which crashes Bazel 9.2.0 in the exec configuration. A launcher started from the source tree misses them: `npm` and `npx` fail with exit 74 there (`observed`, same § 5). Reserved files exist only in the outputs too.
 - Bazel offers no documented way for a prebuilt program to learn its repository directory at run time (https://bazel.build/external/extension).
+
+How the launcher looks:
+
+1. It finds its record `NAME.launch` beside the path it was started by.
+2. It takes a candidate root, in this order: the root the started path implies, the entries of `<started>.runfiles`, the entries of `$RUNFILES_DIR` when the started path lies under it, and the roots named by a runfiles manifest (`<started>.runfiles/MANIFEST`, `<started>.runfiles_manifest`, `$RUNFILES_MANIFEST_FILE`).
+3. It accepts a candidate only when every package directory its record names exists under it and the candidate holds a byte-identical record, so it never picks another set's tree.
+4. With no accepted candidate it exits 78 and names the candidates it rejected.
 
 What the lookup costs (`observed`, Bazel 9.2.0, same § 5): 7 file system calls in-tree and 14 through the hub path. Over 300 runs of `jq --version` the median was 1,059 µs in-tree, 1,140 µs through the hub and 489 µs for the binary started directly; the research puts the cost of the lookup at about 75 µs. For node the difference is inside the noise.
 
-Why `--omit-links`: a set is a tree of source files to Bazel. The remote upload of a source directory follows links and sends copies (`read`, same § 5), so a link ocx wrote into the repository would reach the executor as a copy or dangle. `ocx vendor --omit-links` writes no link and lists each one in `tree.links`; rules_ocx declares it with `declare_symlink` in the set's own package (`set_rules.bzl:30-35`), never as `root_symlinks` of another repository's rule, which crashes Bazel 9.2.0 in the exec configuration (`set_rules.bzl:30-31`). Windows sets refuse links (`set_repo.bzl:214-233`).
-
-Windows: `--enable_runfiles` defaults to off there, and only the manifest is written (research `research_bazel-extension-facts-lock.md` § 5). With the manifest lookup a Windows build needs neither `--enable_runfiles` nor `startup --windows_enable_symlinks` for a vendored tool. This is a claim until the Windows leg of `verify-deep.yml` runs `examples/cross_platform:manifest_runfiles_test` green (ADR 0003 § Test plan). rules_ocx's own `.bazelrc:7-9` keeps both lines for its `sh_test`s.
+Windows: `--enable_runfiles` defaults to off there, and only the manifest is written (ocx research `research_bazel-extension-facts-lock.md` § 5). With the manifest lookup a Windows build needs neither `--enable_runfiles` nor `startup --windows_enable_symlinks` for a vendored tool. The Windows leg of the deep tier proves it by running `examples/cross_platform:manifest_runfiles_test` with `--noenable_runfiles`. rules_ocx's own `.bazelrc` keeps both lines for its `sh_test`s.
 
 ## Links
 
-- [`adr_0001_policy-tag-and-env-classes.md`](adr_0001_policy-tag-and-env-classes.md): the policy tag and the env classes, which this decision keeps.
+- [`adr_0001_policy-tag-and-env-classes.md`](adr_0001_policy-tag-and-env-classes.md): the policy tag and the env classes.
+- [`adr_0003_package_locking.md`](adr_0003_package_locking.md): the facts, the update targets and the lock of each declaration kind.
 - [The vendor model](../../docs/concepts/design.md)
 - [`AGENTS.md`](../../AGENTS.md)
 
 ---
 
-## Amendment 2026-12-01: schema 1, readdir walk, link modes
-
-The manifest is the `ocx inspect` report for the selection plus `schema_version` 1 and a `vendor` object (ADR 0003, amendment of the same date). The set repository runs `ocx vendor -o <dir> -p <platform> --symlink-mode skip --hardlink-mode copy [-g …] [names…]` instead of `--omit-links`, finds the package files by walking `l/` and `p/` rather than reading a list, and declares the symlinks back from `vendor.packages[].symlinks`. The reasons given for omitting links stand: a link `ocx` wrote would be followed and uploaded as a copy by a remote upload, so the set holds real files only.
-
 ## Changelog
 
 | Date | Author | Change |
 |------|--------|--------|
-| 2026-11-26 | owner | Initial record |
-| 2026-11-26 | owner | Amended by ADR 0003: short layout (`l/`, `p/HEX16/c/`, `p/HEX16/e/`), launcher and record paths read from the manifest, the § Runfiles position with its measured cost and reasons, `--omit-links` reasons, the runfiles-manifest lookup for Windows |
-| 2026-11-26 | owner | review round 1 applied: a digest-pinned package is also vendored by its platform manifest digests |
-| 2026-11-26 | goal loop | reconciled with the ocx record `adr_unified_launcher.md`: `schema_version` 2 only, record `NAME.launch` decided, record found beside the started path and the root through tree then manifest |
-| 2026-12-01 | owner | amendment: schema 1, readdir walk, `--symlink-mode skip --hardlink-mode copy` |
+| 2026-12-15 | owner | Initial record |

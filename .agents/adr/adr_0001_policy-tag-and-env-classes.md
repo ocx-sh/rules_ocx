@@ -1,11 +1,9 @@
-Superseded in part by [adr_0002_vendor_tool_sets.md](adr_0002_vendor_tool_sets.md). The decisions that stand: the root-only `ocx.policy` tag and the single classified env table. The sections on `ocx pull`, `ocx env`, `package install`, the lazy launcher and the 0.6.0 floor no longer apply.
-
 # ADR: A root-only `ocx.policy` tag, and env vars classified once
 
 ## Metadata
 
 **Status:** Accepted
-**Date:** 2026-09-02
+**Date:** 2026-12-15
 **Deciders:** owner
 **Issue/Ticket:** N/A
 **Related PRD:** N/A
@@ -15,68 +13,48 @@ Superseded in part by [adr_0002_vendor_tool_sets.md](adr_0002_vendor_tool_sets.m
 - [ ] OR the deviation is justified in the Rationale section below
 **Domain Tags:** security, integration, infrastructure
 **Supersedes:** N/A
-**Superseded By:** adr_0002 (in part: the fetch path; the policy tag and env-class decisions stand)
+**Superseded By:** N/A
 
 ## Context
 
-ocx 0.6.0 adds signature verification to the fetch path. It attaches only when
-the operator's site `config.toml` carries a `[[trust.policy]]` table
-(`crates/ocx_cli/src/app/context.rs:498`); a project's own `ocx.toml` is never
-consulted for policy. Two ambient environment variables can weaken what a build
-verifies or accepts:
+ocx verifies signatures on a fetch. Verification attaches only where the
+operator's configuration asks for it: a `[[trust.policy]]` table, or a
+per-registry `signatures` setting (`off`, `if_declared`, `required`) in a
+`config.toml`. A project's own `ocx.toml` is never consulted for either. Two
+ambient environment variables can weaken what a build verifies or accepts:
 
-- `OCX_NO_VERIFY` turns signature verification off. `ocx package install` (and
-  `ocx package pull`, which rules_ocx does not call) also take
-  `--verify` / `--no-verify`, and the flag outranks the variable
-  (`crates/ocx_cli/src/options/verify.rs`, `SignatureVerify`). The project-tier
-  `ocx pull`, `ocx env`, `ocx package which` and `ocx package env` take no such
-  flag and follow the variable alone — verification is attached once on the
-  shared manager in `Context::try_init` from `OCX_NO_VERIFY`
-  (`context.rs:483-494`).
-- `OCX_ALLOW_YANKED` admits yanked releases and is env-only in 0.6.0
-  (`context.rs:286,815`) — there is no flag and no project-file rung.
+- `OCX_NO_VERIFY` turns signature verification off. A system config that
+  requires signatures refuses it with exit 81 (`no_verify_refused`).
+- `OCX_ALLOW_YANKED` admits yanked releases. It is read from the environment
+  alone, with no flag and no project-file setting.
 
-`OCX_ALLOW_YANKED` is on today's `OCX_PASSTHROUGH_ENV` list, so a rules_ocx
-build already inherits it from whatever shell or CI runner started Bazel.
-`OCX_NO_VERIFY` is new and, left alone, would be inherited the same way. That
-is the wrong default for a security control: an environment variable exported
-three layers up in a CI image would silently decide whether a monorepo's tools
-are verified, and nothing in `MODULE.bazel` would record it.
+Repository rules are unsandboxed and inherit the environment of whatever shell
+or CI runner started Bazel. Forwarded as they are, an exported variable in a CI
+image three layers up would decide whether a monorepo's tools are verified, and
+nothing in `MODULE.bazel` would record it.
 
-Three smaller 0.6.0 changes ride along and are in scope here because they touch
-the same surfaces: the sigstore trusted-root ladder gains an
-`OCX_SIGSTORE_TRUSTED_ROOT` rung and an `$OCX_HOME/sigstore/trusted-root.json`
-rung; three new sysexits (83, 84, 85) become reachable from the fetch path; and
-`ocx run` is hidden-and-warning in 0.6 and deleted in 0.7, so the lazy project
-launcher must re-enter `ocx exec` instead.
-
-Separately, the env handling in `ocx/private/repo_utils.bzl` has grown three
-loose structures — `OCX_PASSTHROUGH_ENV` (a list), `_OCX_NEUTRALIZED_ENV` (a
-dict) and an inline `[(env var, attr)]` pair list inside `make_ocx_env()` — plus
-a fourth, `no_config`'s hard-coded blanking set. Adding two more variables with
-a *third* behaviour (never read from the environment at all) to that shape means
-four places to keep in agreement.
+Separately, `ocx/private/repo_utils.bzl` has to answer, for every `OCX_*`
+variable, whether it is forwarded, overridden by an attribute, fixed, or never
+read. Four loose structures that each answer part of that question drift apart.
 
 ## Decision Drivers
 
-- A security control must be declared where it is reviewable — in
-  `MODULE.bazel`, next to the dependency graph — not inherited from ambient
-  state.
-- Repository rules are unsandboxed and see the real environment; every variable
-  that reaches ocx is either tracked (`getenv`, invalidating) or pinned. There
-  is no third option that stays hermetic.
-- Host config tiers stay first-class: fleet distribution is managed config
-  (0.6.0 ships the trusted root inline in managed-config packages), and the
-  repository rules watch those tiers. A Bazel-side attr is the *additional*
-  route — for a repo that wants trust material in-tree, and for remote
-  executors running lazy launchers with no `OCX_HOME`.
-- Extension impls must stay a pure function of tags (invariant 3); all env and
-  host access belongs to repository rules.
-- Public API is a one-way door: a tag class name, its attr names and their
-  defaults cannot be renamed after a release without breaking every consumer's
+- A security control must be declared where it is reviewable, in
+  `MODULE.bazel` next to the dependency graph, not inherited from ambient state.
+- Repository rules see the real environment; every variable that reaches ocx is
+  either tracked (`getenv`, invalidating) or pinned. There is no third option
+  that stays hermetic.
+- Host config tiers stay first-class: fleet distribution is managed config and
+  a system config that locks sections. A Bazel-side attribute is the additional
+  route, for a repository that wants configuration in-tree.
+- Extension impls stay a function of tags and of the inputs they record as facts
+  (AGENTS.md invariant 3); all other env and host access belongs to repository
+  rules.
+- A tag class name, its attribute names and their defaults are a one-way door:
+  they cannot be renamed after a release without breaking every consumer's
   `MODULE.bazel`.
-- Never re-implement ocx internals in Starlark (invariant 1) — rules_ocx passes
-  flags and variables, it does not verify signatures.
+- rules_ocx never re-implements ocx internals in Starlark (invariant 1): it
+  passes variables and maps exit codes to hints, and verifies nothing itself.
 
 ## Industry Context & Research
 
@@ -85,197 +63,244 @@ four places to keep in agreement.
 (rules_python, rules_go `go_sdk`, toolchains_llvm, rules_rust, rules_scala);
 "default-plus-root-override", where the extension applies a safe default for
 every module and only the root may loosen it (bazelbuild/bazel#22024).
-**Key insight:** the ecosystem majority *silently ignores* a non-root
-customization tag. rules_ocx already `fail()`s on a non-root `download` or
-`project` tag (`ocx/extensions.bzl:200,218`), and for a security policy a silent
-drop is the worse failure mode — a dependency writing
-`ocx.policy(allow_unverified = True)` should stop the build, not be quietly
-ignored while the author believes it took effect.
+**Key insight:** the ecosystem majority silently ignores a non-root
+customization tag. The sibling `download` and `project` tags of this extension
+`fail()` instead, and for a security policy a silent drop is the worse failure:
+a dependency writing `ocx.policy(allow_unverified = True)` must stop the build,
+not be ignored while its author believes it took effect.
 
 ## Considered Options
 
-The decision has two axes: where the policy surface lives, and what happens to
-the ambient weakening knobs.
+The decision has three axes: where the policy surface lives, what happens to the
+ambient weakening variables, and how the host config files are tracked.
 
-### Axis 1 — Option A: attrs on the existing `ocx.download` tag
+### Axis 1, Option A: attributes on the `ocx.download` tag
 
-**Description:** `ocx.download` is already root-only and at-most-one. Add
-`allow_unverified` / `allow_yanked` / `sigstore_trusted_root` to it.
-
-| Pros | Cons |
-|------|------|
-| No new tag class; root-only and at-most-one already enforced | Conflates CLI bootstrap with build policy: `ocx.download` answers "which ocx binary", not "what may this build install" |
-| Smallest diff | Forces a root that only wants a policy to also opt into the bootstrap-override tag, whose other attrs (`version`, `triple`, `dist_manifest`) then read as deliberate pins |
-| | The one-way door lands on the wrong tag: policy would be stuck under a bootstrap name forever |
-
-### Axis 1 — Option B: a new root-only `ocx.policy` tag class (chosen)
-
-**Description:** `ocx.policy(allow_unverified = False, allow_yanked = False,
-sigstore_trusted_root = None)`; root module only, at most one per build. The
-extension threads the resolved values into every `ocx_project_repo` and
-`ocx_package_repo` it declares.
+**Description:** `ocx.download` is root-only and at most one. Add
+`allow_unverified` and `allow_yanked` to it.
 
 | Pros | Cons |
 |------|------|
-| Names the concern: one tag, one question ("what may this build install") | A new public tag class — a one-way door on the name and three attr names |
-| Root-only matches who owns the answer: the workspace, not a dependency | Slightly more extension code than Option A |
-| Applies to `ocx.package` tags declared by *dependencies*, which is exactly the case ambient env handles worst | A root that declares no policy still gets the defaults, so the tag is invisible in most builds (mitigated: the defaults are the safe ones) |
-| Extends without breaking: a later knob is a new attr with a safe default | No per-package exception today (a hybrid "root default plus root-settable per-tag override" is additive later, not a one-way door) |
+| No new tag class; root-only and at-most-one already enforced | Conflates the CLI bootstrap with build policy: `ocx.download` answers "which ocx binary", not "what may this build install" |
+| Smallest diff | Forces a root that wants only a policy to opt into the bootstrap tag, whose other attributes (`version`, `triple`, `dist_manifest`) then read as deliberate pins |
+| | The one-way door lands on the wrong tag |
 
-### Axis 1 — Option C: per-tag attrs on `ocx.project` / `ocx.package`
+### Axis 1, Option B: a root-only `ocx.policy` tag class (chosen)
 
-**Description:** No root policy; each `project`/`package` tag carries its own
-`allow_unverified` / `allow_yanked`.
-
-| Pros | Cons |
-|------|------|
-| Finest granularity | `ocx.package` is *not* root-only: a dependency could set `allow_unverified = True` on its own package and the root would have no veto — the opposite of what is wanted |
-| No new tag class | Repeats the same policy on every tag; drift between them is silent |
-| | No single place a reviewer can read the build's posture off |
-
-### Axis 2 — Option D: keep forwarding the ambient weakening knobs
-
-**Description:** Leave `OCX_ALLOW_YANKED` on the passthrough list, add
-`OCX_NO_VERIFY` next to it, both `getenv`-tracked.
+**Description:** `ocx.policy(allow_unverified = False, allow_yanked = False)`;
+root module only, at most one per build. The extension threads the resolved
+values into every set repository it declares (the hub runs no ocx and gets none).
 
 | Pros | Cons |
 |------|------|
-| No breaking change | An exported variable in a CI image silently decides verification for every build on that runner |
-| Tracked, so a change does invalidate the fetched repos | Tracked-and-wrong is still wrong: invalidation records *that* the answer changed, never that it was weakened |
-| | Two builds of the same commit on two machines can differ in what they verified, with nothing in the sources to explain it |
+| Names the concern: one tag, one question ("what may this build install") | A new public tag class: a one-way door on the name and the attribute names |
+| Root-only matches who owns the answer: the workspace, not a dependency | A root that declares no policy still gets the defaults, so the tag is invisible in most builds (the defaults are the safe ones) |
+| Applies to `ocx.package` tags declared by dependencies, which ambient env handles worst | No per-package exception (a root-settable per-tag override is additive later, not a one-way door) |
+| A later knob is a new attribute with a safe default | |
 
-### Axis 2 — Option E: neutralize the ambient value, drive it from the attr (chosen)
+### Axis 1, Option C: per-tag attributes on `ocx.project` and `ocx.package`
 
-**Description:** Both variables become *explicit-only*: never read with
-`getenv`, always written into the invocation environment from the `ocx.policy`
-attr. `allow_unverified = True` additionally passes `--no-verify` on
-`ocx package install`, the one command rules_ocx calls that accepts it.
+**Description:** No root policy; each tag carries its own `allow_unverified`
+and `allow_yanked`.
 
 | Pros | Cons |
 |------|------|
-| The build's posture is a function of the sources alone | **Breaking:** `OCX_ALLOW_YANKED` stops working as an ambient escape hatch |
-| Deterministic across machines, CI runners and remote executors | An operator who relied on the variable must edit `MODULE.bazel` — a visible, reviewable edit, which is the point |
-| Removes two variables from the invalidation surface entirely | |
+| Finest granularity | `ocx.package` is not root-only: a dependency could loosen its own package and the root would have no veto |
+| No new tag class | The same policy repeats on every tag, and drift between them is silent |
+| | No single place a reviewer can read the build's posture from |
+
+### Axis 2, Option D: forward the ambient weakening variables
+
+**Description:** Put `OCX_NO_VERIFY` and `OCX_ALLOW_YANKED` on the `getenv`
+list next to the other site variables.
+
+| Pros | Cons |
+|------|------|
+| No attribute surface | An exported variable in a CI image silently decides verification for every build on that runner |
+| Tracked, so a change invalidates the fetched repositories | Tracked and wrong is still wrong: invalidation records that the answer changed, never that it was weakened |
+| | Two builds of one commit on two machines can differ in what they verified, with nothing in the sources to explain it |
+
+### Axis 2, Option E: explicit-only, written from the attributes (chosen)
+
+**Description:** Both variables are never read with `getenv`. Every ocx
+invocation carries both, written from the resolved `ocx.policy` (`"1"` when the
+attribute is set, `"0"` otherwise). The written `"0"` is what shadows an
+ambient `1`. No verify flag is put on an argv: `OCX_NO_VERIFY` is ocx's
+documented equivalent of `--no-verify`.
+
+| Pros | Cons |
+|------|------|
+| The build's posture is a function of the sources alone | An operator who relies on an exported variable must edit `MODULE.bazel`: a visible, reviewable edit, which is the point |
+| Deterministic across machines, CI runners and remote executors | |
+| Two variables leave the invalidation surface | |
+
+### Axis 3, Option F: leave config files untracked
+
+**Description:** Forward `OCX_CONFIG` and let ocx read the host tiers without
+telling Bazel.
+
+| Pros | Cons |
+|------|------|
+| Nothing to hand-construct | Editing a host config, or creating one that did not exist, never refetches; a build keeps the old posture until `bazel fetch --force` |
+
+### Axis 3, Option G: watch the tiers ocx would load (chosen)
+
+**Description:** `make_ocx_env()` registers each config file ocx reads with
+`ctx.watch()`, present or absent, so creating or editing one refetches.
+
+| Pros | Cons |
+|------|------|
+| A changed operator policy reaches the next build | The tier paths are hand-constructed from ocx's layout: no ocx command reports them, so the watch fails open if ocx relocates a file |
+| Absence is watched too | |
 
 ## Decision Outcome
 
-**Chosen Option:** Option B (a root-only `ocx.policy` tag class) on axis 1, and
-Option E (neutralize the ambient knobs, drive them from the attrs) on axis 2.
+**Chosen Option:** Option B (a root-only `ocx.policy` tag class), Option E
+(explicit-only weakening variables) and Option G (watch the config tiers).
 
-**Rationale:** The two axes reinforce each other. Neutralizing the ambient
-variables removes the only way to answer the question, so the answer has to move
-somewhere declared; a root-only tag is the only place in a bzlmod graph where
-the workspace owner — and only the workspace owner — can answer it, including
-for `ocx.package` tags a dependency declared. Option A would have got the same
-enforcement for free but permanently filed "what may this build install" under
-the CLI-bootstrap tag. Option C hands the answer to whoever wrote the
-dependency.
+**Rationale:** Neutralizing the ambient variables removes the only way to
+answer the question, so the answer must move somewhere declared; a root-only
+tag is the one place in a bzlmod graph where the workspace owner, and only the
+workspace owner, can answer it, including for `ocx.package` tags a dependency
+declared. Option A would have enforced root-only for free but filed "what may
+this build install" under the bootstrap tag for good. Option C hands the answer
+to whoever wrote the dependency.
 
-The attr is named `allow_unverified` (default `False`), not `verify`
-(default `True`): rules_ocx cannot *enable* verification — ocx attaches it only
-under an operator `[[trust.policy]]` — so a `verify = True` attr would read as a
+The attribute is `allow_unverified` (default `False`), not `verify` (default
+`True`). rules_ocx cannot enable verification, because ocx attaches it only
+under operator configuration, so a `verify = True` attribute would read as a
 guarantee it cannot make. `allow_unverified` states what is true and pairs with
-`allow_yanked` as two default-off weakening opt-ins.
+`allow_yanked` as two default-off weakening opt-ins. With the defaults the tag
+declines to disable verification; on a machine whose config requests none it
+changes nothing.
 
-A non-root `ocx.policy` instance `fail()`s rather than being silently ignored.
-This departs from the ecosystem majority and follows the sibling tags in this
-same extension; for a security surface, a loud stop beats a quiet drop.
+A non-root or duplicate `ocx.policy` tag `fail()`s before any repository is
+declared. This departs from the ecosystem majority and follows the sibling
+tags; for a security surface a loud stop beats a quiet drop. `resolve_policy()`
+is a pure reducer that returns the error, so the extension fails in one place.
 
-"A function of the sources alone" applies to the *weakening* knobs. Trust
-material (the trusted root) is translucent by design: site-authoritative —
-including the action environment of a lazy launcher on a remote executor —
-unless the root pins it in-tree with `sigstore_trusted_root`. A lazy launcher
-therefore exports the pinned rows, the policy pair and any *staged* label, and
-deliberately nothing for an unset translucent attr.
+**The env table.** `OCX_ENV_CLASSES` in `ocx/private/repo_utils.bzl` holds every
+`OCX_*` key a repository rule or the extension sets or forwards, one row each,
+in one of four classes:
 
-Verification itself stays entirely inside the ocx CLI (invariant 1). rules_ocx
-passes a flag and a variable and maps the resulting exit codes to hints — it
-never touches sigstore, TUF or Rekor.
+- *site*: forwarded verbatim and `getenv`-tracked (mirrors, insecure
+  registries, offline, frozen, remote, jobs, index, default registry, managed
+  config, extra CA certificates).
+- *translucent*: ambient unless a tag attribute overrides it (`OCX_CONFIG` from
+  `config`, `OCX_NO_CONFIG` from `no_config`). `OCX_CONFIG` is a path list
+  (`:` on Unix, `;` on Windows), each entry required to be absolute and watched.
+- *explicit*: never read from the environment; written from the resolved
+  policy (`OCX_NO_VERIFY`, `OCX_ALLOW_YANKED`).
+- *pinned*: a fixed value on every invocation (`OCX_PROJECT` empty, `OCX_QUIET`
+  `0`, `OCX_NO_PROJECT` `1`, `OCX_NO_CONFIG_REFRESH` `1`). `OCX_QUIET=0` keeps
+  the report that the manifest parse surface depends on. A new ocx variable is
+  one row plus its class.
+
+`no_config` blanks the rows flagged hermetic (`OCX_CONFIG`) because
+`OCX_NO_CONFIG=1` alone does not prune an inherited `OCX_CONFIG`; the `config`
+attribute then reinstates the file the caller asked for. `OCX_HOME` is absent
+from the table: it is always a fresh scratch directory inside the repository or
+extension working directory, so the client's own store never reaches a fetch.
+
+**Who builds which environment.** Repository rules run `make_ocx_env()`: pinned
+rows, then the site and translucent rows read with `getenv`, then the
+attributes, then the policy pair last. The extension reads no variable of the
+table: its `ocx vendor --manifest-only` run takes the pinned and explicit rows
+and the tag's `config` and `no_config` (`manifest_env()`), and inherits the rest
+of the process environment through `module_ctx.execute`, so routing
+configuration and credentials reach it. Any difference they cause in the tool
+list is caught by the set repository's cross-check. The baked update targets
+carry the pinned rows, `OCX_NO_CONSENT=1`, the policy pair and the tag's
+`config` and `no_config` (`update_env()`); they run in the user's own
+`OCX_HOME`.
+
+**Trust material is config, not an attribute.** A Sigstore trusted root is
+pinned with a `[sigstore."<fulcio host>"]` table in the file the `config`
+attribute names, which rules_ocx passes to ocx by path and watches. A table the
+system config locks outranks lower tiers. No `OCX_*` variable naming a trusted
+root is read by any command a rule runs, so the table has no row. "A function of
+the sources alone" therefore applies to the weakening knobs; configuration is
+translucent by design, with the host's own tiers authoritative unless the root
+pins it in-tree.
+
+**How config tiers are watched.** ocx loads, lowest precedence first: the system
+file, the user file, `$OCX_HOME/config.toml`, the managed-config snapshot, the
+`OCX_CONFIG` entries. `ambient_config_paths()` returns the system and user files
+for the host: the system file is `/etc/ocx/config.toml` on Linux and macOS and
+`%ProgramFiles%\ocx\config.toml` on Windows (`C:\Program Files` when
+`ProgramFiles` is unset, empty or POSIX-absolute); the user file is
+`<config dir>/ocx/config.toml`. The `$OCX_HOME` tiers are not watched: the
+scratch home means they never exist at fetch time. Under `no_config` (the
+attribute or an ambient `OCX_NO_CONFIG=1`) ocx still loads the system file and
+keeps the sections it locks, so only the system path is watched. A path that is
+not absolute on the host is skipped rather than passed to `ctx.watch()`. The
+extension watches no ambient config (invariant 3).
+
+Verification stays entirely inside ocx. rules_ocx passes variables and maps the
+resulting exit codes to hints; it never touches Sigstore, TUF or Rekor.
+`allow_unverified` applies to every package of the build and is offered by a
+hint only last, after the fix.
 
 Bootstrap mirror knobs (`OCX_INSTALL_DIST_URL`, `OCX_INSTALL_MIRROR_URL`) stay
-env-only. They are site settings — a corporate mirror is per machine, not per
-`MODULE.bazel` — and the official installers expose exactly these variables, so
-parity argues for env, not attrs. The one bootstrap addition is the
-self-verifying `dist/<sha256>.json` manifest form www-setup publishes.
-
-### Quantified Impact (where applicable)
-
-| Metric | Before | After | Notes |
-|--------|--------|-------|-------|
-| Ambient env vars that can weaken a fetch | 4 (`OCX_ALLOW_YANKED`, `OCX_NO_VERIFY` had it been forwarded, `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES`) | 3 (`OCX_SIGSTORE_TRUSTED_ROOT`, `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES`) | the policy pair becomes explicit-only; the residual three stay ambient by design (site-authoritative). `OCX_SIGSTORE_TRUSTED_ROOT` replaces the trust anchor every signature is checked against whenever no `sigstore_trusted_root` attr is set; the mirror pair redirects transport. Mitigation: set `sigstore_trusted_root`, and pin digests. |
-| `getenv`-forwarded vars | 14 | 14 | `OCX_ALLOW_YANKED` leaves, `OCX_SIGSTORE_TRUSTED_ROOT` joins |
-| Structures encoding env behaviour in `repo_utils.bzl` | 4 | 1 | one classified table |
-| Mapped sysexits | 10 | 13 | 83, 84, 85 |
-| Minimum ocx version | none | 0.6.0 | `ocx exec`, `--no-verify` |
+env-only. They are site settings, a corporate mirror is per machine and not per
+`MODULE.bazel`, and the official installers expose exactly these variables.
 
 ### Consequences
 
 **Positive:**
 
-- What a build verifies and accepts is readable off `MODULE.bazel` and diffable
-  in review.
-- Two machines fetching the same commit make the same trust decisions.
+- What a build verifies and accepts is readable from `MODULE.bazel` and
+  diffable in review.
+- Two machines fetching the same commit make the same weakening decisions.
 - One table replaces four structures, so a new ocx variable is one row plus its
-  class, not four edits that can disagree.
+  class.
 - A dependency attempting to loosen policy stops the build with a message
   naming the module.
+- Editing or creating a watched config file refetches.
 
 **Negative:**
 
-- **Breaking:** `OCX_ALLOW_YANKED` no longer reaches ocx from the environment.
-  An operator who used it must write `ocx.policy(allow_yanked = True)`.
-- **Breaking:** ocx < 0.6.0 is refused by `ocx_download`. A consumer pinning an
-  older CLI with `ocx.download(version = …)` must move the pin.
-- Three attr names and one tag class name are now public API and cannot be
-  renamed inside a major line.
-- `ocx.policy()` with defaults does not *enable* verification — it refuses to
-  disable it. Verification attaches only where the operator's config carries
-  `[[trust.policy]]`, so on a machine without one the default is a no-op. This
-  is inherent to ocx's design and must be stated in the attr doc.
-- `no_config = True` prunes the discovered config tiers, which is where a
-  site `[[trust.policy]]` lives — so unless a `config` label carries one,
-  verification is off whatever `allow_unverified` says. Documented rather than
-  refused, because the defaults would otherwise break every existing
-  `no_config` user.
-- `isolated_home = True` relocates `OCX_HOME` into the repository, so ocx's
-  rung-4 convention path `~/.ocx/sigstore/trusted-root.json` is no longer found
-  there; with a trust policy configured, resolution falls through to the Rekor
-  cache and TUF rungs and can fail offline. Stated in the `isolated_home` attr
-  doc, not only the trust-root one.
-- Every lazy launcher is re-keyed once: it now exports `OCX_NO_PROJECT=1`,
-  `OCX_NO_CONFIG_REFRESH=1` and the policy pair alongside the existing
-  `OCX_PROJECT`/`OCX_GLOBAL` lines. It lands in the same release as the
-  `run` → `exec` change, which re-keys them anyway.
+- `OCX_ALLOW_YANKED` and `OCX_NO_VERIFY` do not work as ambient escape hatches;
+  an operator writes `ocx.policy(allow_yanked = True)` or
+  `ocx.policy(allow_unverified = True)`.
+- A tag class name and two attribute names are public API and cannot be renamed
+  inside a major line.
+- `ocx.policy()` with defaults does not enable verification; it refuses to
+  disable it. This is inherent to ocx's design and is stated in the attribute
+  doc.
+- `no_config = True` prunes the discovered tiers, where a user's
+  `[[trust.policy]]` lives. Unless the `config` file or a system config carries
+  one, verification is off whatever `allow_unverified` says. This is documented,
+  not refused: the defaults would otherwise break every `no_config` user.
+- `allow_unverified` is all or nothing for the build. A system config that
+  requires signatures refuses it (81).
+- A fact computed under `allow_unverified` decides only the tool names, because
+  verification runs at every set fetch and the fact key does not cover the
+  policy.
 
 **Risks:**
 
-- *The floor is the wrong lever if a consumer needs an older CLI.* Mitigation:
-  the `fail()` names both the floor and the two reasons for it (`ocx exec`,
-  `--no-verify`), so the reader can decide between moving the pin and pinning
-  an older rules_ocx.
-- *The trusted-root watch fails open.* `$OCX_HOME/sigstore/trusted-root.json` is
-  hand-constructed from OCX_HOME layout; relocate it upstream and the watch
-  silently covers nothing. Mitigation: same as the managed-config paths — the
-  `update-dist` skill re-verifies the layout on every ocx bump, and this path
-  joins that list.
-- *A self-verifying dist manifest fails open on an unexpected URL shape.* A
-  mirror serving `dist.json` under any other name is downloaded unverified,
-  exactly as today. Mitigation: the artifact sha256 inside the manifest remains
-  the real security boundary; the manifest hash is defence in depth, not a new
-  guarantee. The `dist/<sha256>.json` shape is a www-setup convention
-  (`dist_pin_digest` in `src/install.sh`) and joins the `update-dist` re-verify
-  list and the `starlark.md` carve-out.
+- *The config watch fails open.* Tier paths are hand-constructed; if ocx moves a
+  file the watch silently covers nothing. Mitigation: `.claude/rules/starlark.md`
+  names the carve-out, and the `update-dist` skill re-verifies the layout on
+  every ocx bump.
+- *Transport variables stay ambient.* `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES`
+  and `OCX_EXTRA_CA_CERTS` can route a fetch at a host of the environment's
+  choosing. Mitigation: digest-pinned references, and a system config that
+  locks the host settings, which `no_config` keeps.
+- *An ambient `OCX_CONFIG` or user config can supply a `[sigstore]` table.*
+  Mitigation: `no_config = True` with a `config` file that carries the table.
 
 ## Non-Functional Requirements
 
 | Axis | Impact of this decision |
 |---|---|
-| Scalability | Not affected. One extra flag on `package install` when loosened; no new subprocess. |
-| Availability | Verification adds a Rekor / transparency-log dependency to the fetch path *when the operator enables it* — sysexit 83 becomes reachable and is mapped to a retry-or-loosen hint. Not auto-retried (a settled outage would cost three round-trips); revisit after the first flaky-CI report. |
-| Latency | A signature check per installed package, inside ocx. Unchanged when no `[[trust.policy]]` is configured. |
-| Security | The point of the ADR: two ambient weakening knobs removed, the trust root becomes a declarable, watched input, and the dist manifest can verify its own body. |
+| Scalability | Not affected. No additional subprocess. |
+| Availability | Not affected by the tag. Where the operator enables verification, a transparency log that does not answer is exit 75 and retried; one that refuses its key is 69. |
+| Latency | A signature check per vendored package, inside ocx; unchanged when no policy is configured. |
+| Security | The point of the ADR: two weakening variables are removed from the ambient surface, and the config files that carry operator policy are watched. |
 | Cost | Not affected. |
-| Operability | Breaking for operators who used `OCX_ALLOW_YANKED`; the fix is one line in `MODULE.bazel`. `bazel fetch --force` is still the answer after a credential change (`OCX_AUTH_*` cannot be enumerated). |
+| Operability | One line in `MODULE.bazel` loosens a build. `bazel fetch --force` is the answer after a credential change (`OCX_AUTH_*` cannot be enumerated). |
 
 ## Technical Details
 
@@ -283,94 +308,52 @@ self-verifying `dist/<sha256>.json` manifest form www-setup publishes.
 
 ```
 MODULE.bazel
-  ocx.policy(allow_unverified, allow_yanked, sigstore_trusted_root)   [root only, ≤1]
-        │  resolve_policy()  (pure; returns error string, extension fail()s)
-        ▼
-  _ocx_impl ──┬─► ocx_project_repo(**POLICY_ATTRS)
-              └─► ocx_package_repo(**POLICY_ATTRS)      (hub gets none: no ocx calls)
-                        │
-                        ▼  make_ocx_env()  — one classified table, OCX_ENV_CLASSES
-        explicit    (2)  OCX_NO_VERIFY, OCX_ALLOW_YANKED             from attrs, ambient ignored
-        translucent (4)  OCX_CONFIG, OCX_PATCH_SNAPSHOT,
-                         OCX_SIGSTORE_TRUSTED_ROOT, OCX_NO_CONFIG    attr, else ambient (+watch)
-        site        (10) OCX_MIRRORS … OCX_PATCHES                   ambient, getenv-tracked
-        pinned      (5)  OCX_PROJECT "", OCX_GLOBAL "0", OCX_QUIET "0",
-                         OCX_NO_PROJECT "1", OCX_NO_CONFIG_REFRESH "1" fixed
-                        │
-                        ├─► eager: package install carries --no-verify when allowed
-                        └─► lazy:  the launcher re-exports the policy pair + pinned rows
+  ocx.policy(allow_unverified, allow_yanked)         [root only, at most one]
+        |  resolve_policy()  (pure; returns an error string, the extension fail()s)
+        v
+  _ocx_impl --+--> set repositories (project / package)   make_ocx_env()
+              |                                            OCX_ENV_CLASSES
+              +--> manifest facts (module_ctx)            manifest_env()
+              +--> update targets (@<hub>//:update)       update_env()
+
+  OCX_ENV_CLASSES
+    explicit     OCX_NO_VERIFY, OCX_ALLOW_YANKED        from the policy, ambient ignored
+    translucent  OCX_CONFIG, OCX_NO_CONFIG              attribute, else ambient (+ watch)
+    site         OCX_MIRRORS ... OCX_EXTRA_CA_CERTS     ambient, getenv-tracked
+    pinned       OCX_PROJECT, OCX_QUIET, OCX_NO_PROJECT,
+                 OCX_NO_CONFIG_REFRESH                  fixed values
 ```
 
 ### API Contract
 
 ```python
 ocx.policy(
-    allow_unverified = False,       # also passes --no-verify to `package install`
-    allow_yanked = False,           # OCX_ALLOW_YANKED, attr-only
-    sigstore_trusted_root = None,   # label; OCX_SIGSTORE_TRUSTED_ROOT
-)
-
-ocx.download(
-    version = "",                   # ≥ 0.6.0; mirror knobs stay OCX_INSTALL_* env
+    allow_unverified = False,   # OCX_NO_VERIFY, attribute-only
+    allow_yanked = False,       # OCX_ALLOW_YANKED, attribute-only
 )
 ```
 
 ### Data Model
 
-One table in `repo_utils.bzl`, keyed by environment variable name, each row
-carrying its class plus the attr it reads (translucent, explicit), the fixed
-value it writes (pinned), and whether `no_config` blanks it.
-
-## Implementation Plan
-
-1. [ ] Classified env table + `make_ocx_env()` / `stage_lazy_config()` /
-       `render_lazy_launcher()` rewritten onto it.
-2. [ ] `POLICY_ATTRS`, `resolve_policy()`, the `ocx.policy` tag class, extension threading.
-3. [ ] `--no-verify` argv on `package install` when `allow_unverified`.
-4. [ ] Sysexits 83/84/85; `$OCX_HOME/sigstore/trusted-root.json` watched outside the `no_config` gate.
-5. [ ] `ocx_download`: 0.6.0 floor, self-verifying `dist/<sha256>.json` manifest.
-6. [ ] Lazy project launcher `ocx run` → `ocx exec`; docs and doc strings.
-7. [ ] Pin bump: `python3 scripts/bump_ocx.py --version 0.6.0`, then `task verify`.
+One table in `repo_utils.bzl`, keyed by variable name. Each row carries its
+class, the attribute that overrides it (translucent, explicit), the fixed value
+it writes (pinned), whether it is a watched path or path list, and whether
+`no_config` blanks it.
 
 ## Validation
 
-- [ ] Guard tests red before the guard exists (per `.claude/rules/starlark.md`).
-- [ ] `bazel test //...` — unit tests plus docs freshness.
-- [ ] `task verify` — lint, unit tests, examples against the live registry
-      (the examples exercise all four parsed JSON shapes against the pinned
-      binary; that run is what lets AGENTS.md say "verified against 0.6.0").
-- [ ] Security review: no ambient variable can weaken a fetch; no ocx internals
-      re-implemented in Starlark.
-
-## Resolved Questions
-
-- **Does `no_config = True` blank `OCX_SIGSTORE_TRUSTED_ROOT`?** No. A trust
-  root is not a config tier. With `no_config` and no `config` label there is no
-  operator policy, so no trust root is read at all; with `no_config` plus a
-  `config` label that carries `[[trust.policy]]`, ocx reads the env rung and
-  then `$OCX_HOME/sigstore/trusted-root.json` — so the env value must survive
-  and the home path must be watched *outside* the `no_config` gate.
-- **`no_config = True` silently removes the discovered tier carrying
-  `[[trust.policy]]` — warn, or document?** Document in both attr docs. The
-  defaults are the safe ones, so a warning would fire for every existing
-  `no_config` user and be unactionable.
-- **Rename `ambient_config_paths()` once it also returns the trust root?** No
-  rename. The trust root is watched by a separate `sigstore_trust_root_path(home, is_windows)`
-  helper because it sits outside the `no_config` gate; `ambient_config_paths()`
-  keeps its name and its meaning. `.claude/rules/starlark.md` names both.
-
-## Deferred (owner)
-
-- A hybrid "root default plus root-settable per-tag override" (one vendor's
-  yanked pin while the graph stays strict) is additive later. Not built now.
-- Adding 83 to the retry set once transparency-log flakiness is observed.
+- Guard tests are seen red before the guard exists (`.claude/rules/starlark.md`).
+- `bazel test //...`: unit tests and docs freshness.
+- `task verify`: lint, unit tests and the examples against the live registry.
+- No ambient variable can weaken a fetch; no ocx internals are re-implemented
+  in Starlark.
 
 ## Links
 
-- Related ADR: N/A (first ADR in this repo)
+- Related ADR: [adr_0002_vendor_tool_sets.md](adr_0002_vendor_tool_sets.md),
+  [adr_0003_package_locking.md](adr_0003_package_locking.md)
 - Research: `.agents/research/research_bazel-policy-surfaces.md`
 - `is_root` semantics: https://github.com/bazelbuild/bazel/discussions/22024
-- skylib version helpers: https://github.com/bazelbuild/bazel-skylib/blob/main/lib/versions.bzl
 
 ---
 
@@ -378,6 +361,4 @@ value it writes (pinned), and whether `no_config` blanks it.
 
 | Date | Author | Change |
 |------|--------|--------|
-| 2026-09-02 | architect | Initial draft, accepted |
-| 2026-09-02 | hex-plan review | `verify` → `allow_unverified`; `--no-verify` only on `package install`; mirror attrs dropped (env-only site knobs); `OCX_NO_PROJECT` pinned `1`, `OCX_CEILING_PATH` row dropped; trust root watched outside the `no_config` gate via a separate helper; questions resolved |
-| 2026-09-03 | post-release fix | Amendment: `--no-verify` dropped from the `package install` argv — ocx documents `OCX_NO_VERIFY` as the flag's equivalent and `make_ocx_env()` already writes it on every call, so the flag was a second version-unstable surface with no behavioural gain. Decision 3 is unchanged in intent; only its mechanism is now env-only. |
+| 2026-12-15 | architect | Current decision record |
