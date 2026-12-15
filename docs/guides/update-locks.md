@@ -74,7 +74,9 @@ DEBUG: rules_ocx: jq: unchanged
 A `project` declaration whose lock changed prints `rules_ocx: <name>: tools recomputed from the new ocx.lock`.
 
 `git diff MODULE.bazel.lock` shows the same move under one key per declaration.
-Commit the lock together with `ocx.lock` and the index snapshot.
+Commit the lock together with `ocx.lock` and the index snapshot directory, whole, as ocx leaves it.
+That includes the catalog ocx derives for a published registry, `<registry>/c/index.json`.
+A checkout that lacks it costs one ocx run on the first evaluation and then matches the lock.
 
 While `RULES_OCX_UPDATE` is set, the named `tag` declarations resolve again on every evaluation, and rules_ocx prints a warning each time.
 Pass it with `--repo_env` on the one command, and do not export it in your shell or rc files.

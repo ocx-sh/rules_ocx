@@ -170,6 +170,29 @@ def test_snapshot_refresh_invalidates_the_fact(lockrig) -> None:
     assert _pin(ws) == second[P] != first[P]
 
 
+def test_clean_checkout_without_the_derived_catalog_matches_the_lock(lockrig) -> None:
+    """ocx completes a published snapshot's derived catalog (`<registry>/c/index.json`) during a resolve, so the fact
+    records the snapshot after it: a checkout without the catalog resolves, completes it and matches the lock.
+
+    The snapshot is the committed `examples/package/index` (ocx.sh): a registry the rig pushes to is derived and gets no catalog."""
+    plat = "linux/amd64"
+    ws = lockrig.workspace(pkg_decl(H, "ocx.sh/jqlang/jq:latest", (plat,), index='"//:index"'), {H: [plat]})
+    shutil.copytree(ROOT / "examples" / "package" / "index", ws.path / "index", ignore=shutil.ignore_patterns("c"))
+    with (ws.path / "BUILD.bazel").open("a") as build:
+        build.write('exports_files(["index"])\n')
+    assert_ok(hub_query(ws.client("a"), H), "first resolution")
+    assert_ok(hub_query(ws.client("b"), H), "second resolution, the snapshot now holds its catalog")
+    catalogs = list((ws.path / "index").glob("*/c/index.json"))
+    assert len(catalogs) == 1, "control: a resolve writes the catalog"
+    lock = (ws.path / "MODULE.bazel.lock").read_bytes()
+    shutil.rmtree(catalogs[0].parent)
+    n = len(ws.ocx_calls())
+    assert_ok(hub_query(ws.client("clean"), H, lockfile="error"), "clean checkout, error mode")
+    assert resolve_calls(ws, n), "control: the checkout without the catalog resolves"
+    assert catalogs[0].is_file(), "the resolve completes the snapshot"
+    assert (ws.path / "MODULE.bazel.lock").read_bytes() == lock
+
+
 def test_set_fetch_leaves_the_snapshot_unchanged(lockrig) -> None:
     lockrig.push("1.0", "tool v1")
     ws = lockrig.workspace(pkg_decl(H, lockrig.ident("1.0"), index='"//:index"'), {H: [P]}, index=True)

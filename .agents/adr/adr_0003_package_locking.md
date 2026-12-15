@@ -101,7 +101,7 @@ K3 lets a shallow merge combine platforms from two different resolves, which bre
 - An old platform manifest survives a tag move only while the registry keeps it. `ocx package push` writes keep tags (`__ocx.keep.<algorithm>-<hex>`), which is an ocx convention, not an OCI guarantee. When a manifest is gone the set fetch fails and its hint names the update.
 - A signature or attestation attached to the image index only is checked when the tag is resolved (a miss or an update), not when a set vendors the pinned manifest.
 - A fact edited by hand to name another platform's manifest for P vendors that manifest. The fact is committed text and shows in `git diff`; a pin is trusted like an `ocx.lock` pin, and the set's root-digest check only compares the vendored root with the fact. A pin can name only a digest of the declared repository, because the set builds its identifier from the declared one.
-- An `index` fact covers every file under the snapshot directory. `ocx index update` also writes a catalog (`c/index.json`) that the repository's `.gitignore` keeps out of committed snapshots. A machine that ran `ocx index update` and a CI checkout then hold different file sets, and a fact computed on one misses on the other. Nothing tests this.
+- An `index` fact covers every file under the snapshot directory. For a published registry ocx derives a catalog (`<registry>/c/index.json`) from the committed roots, and writes it on `ocx index update` and on any resolve against the snapshot. The fact records the snapshot after its resolve, so a checkout without the catalog costs one ocx run and then matches the lock; the committed snapshot holds the catalog as ocx leaves it. `e2e/rbe/tests/test_package_lock.py` tests this.
 
 **Reversibility:** medium. The fact schema moves again with a `v` bump, at the cost of one miss per declaration.
 
@@ -183,7 +183,7 @@ An `index` fact has `pins` as above and adds `snapshot`:
 
 - `files` lists `[path, length, hash]` for every file under the `--index` directory, sorted by path. `length` is the length of the file text in characters. `hash` is Starlark `hash()` of the text, the same algorithm as Java's `String.hashCode()` (https://bazel.build/rules/lib/globals/all#hash).
 - Every path is relative, `/`-separated, with no `..`, no empty segment, no `\` and no drive letter. A snapshot holding another path fails the extension; a stored fact holding one is a miss.
-- The extension walks the directory with `readdir(watch = "yes")` and reads each file with `module_ctx.read(..., watch = "yes")`, so an edit, an added file or a removed file runs the extension again, and a missing directory reads as empty and misses.
+- The extension walks the directory with `readdir(watch = "yes")` and reads each file with `module_ctx.read(..., watch = "yes")`, so an edit, an added file or a removed file runs the extension again, and a missing directory reads as empty and misses. A miss walks the directory once more after the resolve, with `watch = "no"`, and records that walk: ocx completes the snapshot's derived catalog during a resolve, and Bazel fails an evaluation that watches a path whose state changed since its first read.
 - rules_ocx does not know the index layout: it identifies the snapshot by file length and hash.
 - `hash()` is 32 bits. A collision can only leave a stale fact. It cannot change what is built, because an `index` set vendors the tag through the snapshot and checks its root digest against the fact.
 
@@ -212,7 +212,7 @@ For each declaration, after the name, platform and duplicate checks:
    - `--frozen` for kind `index` only, so a snapshot that lacks the tag fails instead of falling back to the registry.
    - Kinds `pinned` and `project` get neither flag.
    - The link flags are absent: ocx refuses them beside `--manifest-only`.
-7. Parse each manifest. Record `tools` per platform. For kinds other than `project`, record `pins[platform]` as the root digest; a manifest without exactly one root fails with `rules_ocx: '<name>': ocx package vendor reported <n> roots; a package needs exactly one`.
+7. Parse each manifest. For kind `index`, walk the snapshot again and record that walk. Record `tools` per platform. For kinds other than `project`, record `pins[platform]` as the root digest; a manifest without exactly one root fails with `rules_ocx: '<name>': ocx package vendor reported <n> roots; a package needs exactly one`.
 8. For kind `tag`, compare the image index digest of every platform's root (`resolution.chain` entry with role `image_index`). When two platforms report different index digests the tag moved during the resolve: resolve the whole declaration once more, and a second mismatch fails with `rules_ocx: the tag of '<name>' moved while it was resolved; run the update again`. A root with no image index (the identifier named a platform manifest) skips the check. The index digest is never stored.
 9. Declare one set repository per platform, the hub, and the `ocx_update` repository entry for a declaration with a target.
 10. Print the result lines (§ Output lines).
@@ -266,7 +266,7 @@ A mismatch fails with `rules_ocx: the vendored set for <platform> disagrees with
 - Baked environment (`RunEnvironmentInfo`): the pinned rows of `OCX_ENV_CLASSES`, `OCX_NO_CONSENT=1`, then for `no_config` the hermetic rows blanked and `OCX_NO_CONFIG=1`, then `OCX_CONFIG` set to the declared `config`, then `OCX_NO_VERIFY` and `OCX_ALLOW_YANKED` from `ocx.policy()`, always written. It sets no `OCX_HOME`: the target runs in the invoker's `OCX_HOME`, unlike the fetch runs.
 - What each target writes:
   - `ocx update --no-pull` rewrites `ocx.lock` (one atomic rename by `ocx`), renders `<project dir>/.ocx/toolchain` (it ignores itself in git), and writes a render marker under `$OCX_HOME/state/projects/<key>/`. With `OCX_NO_CONSENT=1` it writes no consent stamp.
-  - `ocx index update` changes only the snapshot directory (it writes `<registry>/config.json` there, and the repository's `.gitignore` expects a catalog under `c/`).
+  - `ocx index update` changes only the snapshot directory (it writes `<registry>/config.json` and the catalog `<registry>/c/index.json` there, and the snapshot is committed whole).
   - Neither runs Bazel. The extension watches `ocx.lock` and the snapshot, so `MODULE.bazel.lock` follows on the next Bazel command, which records the new fact without `RULES_OCX_UPDATE`.
 - There is no all-declarations target. A `tag` moves with `bazel mod deps --lockfile_mode=update --repo_env=RULES_OCX_UPDATE=<name>[,<name>...]`; the extension then resolves the named `tag` declarations again and leaves other facts alone. A name that is a `project`, `index` or `pinned` hub is ignored.
 - `ocx_update` is not reproducible: its arguments hold absolute paths of this machine.

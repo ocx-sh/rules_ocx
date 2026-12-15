@@ -146,7 +146,10 @@ _package = tag_class(
         "index": attr.label(
             doc = "Committed ocx index snapshot directory (created with " +
                   "`ocx --index <dir> index update <package>`). When set, tag resolution is " +
-                  "frozen to the snapshot.",
+                  "frozen to the snapshot. Commit the directory whole, as ocx leaves it: a " +
+                  "resolve completes the catalog ocx derives for a published registry " +
+                  "(`<registry>/c/index.json`), and a checkout without it costs one ocx run " +
+                  "before it matches the lock.",
         ),
         "no_config": attr.bool(
             default = False,
@@ -186,25 +189,30 @@ def _tag_struct(tier, kind, tag, lock = "", snapshot_files = None):
         snapshot_files = snapshot_files,
     )
 
-def _snapshot_files(mctx, tag):
+def _snapshot_files(mctx, tag, watch = True):
     """Every file of the tag's `--index` directory as [path, length, hash] rows.
 
     The walk watches each directory and each file, so an edit, an added or a
     removed file re-evaluates the extension (checked on Bazel 9.2.0 with 1,000
     files). A missing directory is watched too and reads as empty, so the fact
-    misses and ocx reports the missing index.
+    misses and ocx reports the missing index. A walk with `watch = False`
+    reads the files without registering them: Bazel fails a build that watches
+    a path whose state changed since the first walk of the same evaluation.
     """
     root = mctx.path(tag.index)
     if not root.exists:
-        mctx.watch(root)
+        if watch:
+            mctx.watch(root)
         return []
+
+    mode = "yes" if watch else "no"
 
     def list_dir(rel):
         dir = root.get_child(rel) if rel else root
-        return [struct(name = c.basename, is_dir = c.is_dir) for c in dir.readdir(watch = "yes")]
+        return [struct(name = c.basename, is_dir = c.is_dir) for c in dir.readdir(watch = mode)]
 
     def read(rel):
-        return mctx.read(root.get_child(rel), watch = "yes")
+        return mctx.read(root.get_child(rel), watch = mode)
 
     inputs = snapshot_inputs(tag.name, list_dir, read)
     if inputs.error:
@@ -404,7 +412,9 @@ def _ocx_impl(module_ctx):
                         kind,
                         {p: [list(row) for row in m.rows] for p, m in zip(tag.platforms, manifests)},
                         pins,
-                        snapshot,
+                        # Walk again: ocx completes the snapshot's derived catalog during a resolve, and the
+                        # fact records the snapshot as it leaves it, or a checkout holding the catalog misses.
+                        _snapshot_files(module_ctx, tag, watch = False) if kind == "index" else None,
                     )
                 new_facts[key] = value
                 for line in result_lines(tag.name, kind, stored, value, update):
