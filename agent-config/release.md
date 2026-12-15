@@ -8,6 +8,8 @@
 4. Tag `vX.Y.Z`, push tag. `release.yml` builds the BCR-compatible source
    archive (git archive, stable tar flags), computes the integrity hash,
    generates notes with git-cliff, publishes the GitHub release.
-5. BCR submission is manual for now: `.bcr/` holds the publish-to-bcr
-   templates; follow https://github.com/bazel-contrib/publish-to-bcr when
-   automating.
+5. A tag without a prerelease suffix (no `-` in the name) also runs
+   `publish-to-bcr` in `release.yml`, which calls `publish.yaml`: it submits the
+   version to the Bazel Central Registry from the templates in `.bcr/`, using
+   the `BCR_PUBLISH_TOKEN` secret. A submission that needs reopening runs
+   `publish.yaml` by hand (`workflow_dispatch`, input `tag_name`).
