@@ -124,8 +124,9 @@ def hub_tool_bzl():
 def hub_platform_error(platforms):
     """Refuses an empty platform list.
 
-    A platform without a build is not checked here: the `--manifest-only`
-    run of `ocx vendor` exits 78 and rules_ocx shows its text.
+    A platform without a build is not checked here: the `--manifest-only` run
+    exits 78 for a project (`ocx vendor`) and 79 for a package (`ocx package
+    vendor`), and rules_ocx shows its text.
 
     Args:
         platforms: requested platform strings.

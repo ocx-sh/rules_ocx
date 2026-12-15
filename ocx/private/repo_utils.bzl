@@ -68,10 +68,11 @@ OCX_ENV_CLASSES = {
     # silently weaken a build), only ever set from a resolved ocx.policy() tag.
     "OCX_NO_VERIFY": _env("explicit", attr = "allow_unverified"),
     "OCX_ALLOW_YANKED": _env("explicit", attr = "allow_yanked"),
-    # pinned: a fixed value on every invocation. --quiet suppresses the
-    # stdout report of a run, so an ambient OCX_QUIET is shadowed. OCX_PROJECT
-    # is a path, and empty is its documented "unset"; a boolean spelled "0" or
-    # "1" shadows an ambient value with a spelling every boolean accepts.
+    # pinned: a fixed value on every invocation. --quiet drops the stdout report,
+    # and the one report rules_ocx reads from stdout is `ocx version` (the local
+    # binary check); errors reach stderr either way, and the manifest is a file.
+    # OCX_PROJECT is a path, and empty is its documented "unset"; a boolean
+    # spelled "0" or "1" shadows an ambient value with a spelling every boolean accepts.
     "OCX_PROJECT": _env("pinned", value = ""),
     "OCX_QUIET": _env("pinned", value = "0"),
     "OCX_NO_PROJECT": _env("pinned", value = "1"),

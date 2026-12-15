@@ -5,7 +5,8 @@
 
 Only what rules_ocx consumes is exposed: the roots, the index digest, the
 `[name, kind]` rows of the interface surface and the `vendor` object. The rest
-of the inspect report is left alone, and the launchers apply the environment.
+of the inspect report is left alone: each launcher applies the environment its
+own `.launch` record lists.
 
 The manifest is untrusted input: ocx wrote it, but the directory it sits in is
 a build input a person can edit. Every path becomes a label or a symlink in a
