@@ -116,7 +116,7 @@ bundle_tag = "latest"
 [[skill]]
 name = "update-dist"
 path = "./agent-config/update-dist"
-hash = "sha256:6ed3a9b0dc5928930eb99ab686925733cf41f3cf10eacd4c10fdd63d7f61cea1"
+hash = "sha256:91bae9d62ed014d106aa76e86cf7426542bb326ab1d14da00ad1793d8c79870a"
 
 [[rule]]
 name = "bazel-quality"
@@ -143,7 +143,7 @@ tag = "latest"
 [[rule]]
 name = "dist-snapshot"
 path = "./agent-config/dist-snapshot.md"
-hash = "sha256:8bc3ce499cffffdbece8ce05c2bd87c073dce39494b3c4980a200dd77db6800c"
+hash = "sha256:2a8c1723c5f92deadc0b6298972a4c07108aa5c5d565745c77fb6f3ed0421395"
 
 [[rule]]
 name = "docs-quality"
@@ -154,7 +154,7 @@ bundle_tag = "latest"
 [[rule]]
 name = "mirror-auth"
 path = "./agent-config/mirror-auth.md"
-hash = "sha256:3f48e3badf0fd9336e31b34da1699c6982d995d441539351dda4234c488da19a"
+hash = "sha256:5b7b9f2134fbc2c4fba233cafea245ad94c7b88885e760dd48bdf35b354efcf1"
 
 [[rule]]
 name = "powershell-quality"
@@ -165,7 +165,7 @@ bundle_tag = "latest"
 [[rule]]
 name = "release"
 path = "./agent-config/release.md"
-hash = "sha256:26925298c0336ec9214ca690e916f9a6414b49df6e0f02d0ae45b115a61e6c94"
+hash = "sha256:4a8a4b6f092385f4c196886461abb30308268a78bd76db630a3492b1be069157"
 
 [[rule]]
 name = "shell-quality"
@@ -176,7 +176,7 @@ bundle_tag = "latest"
 [[rule]]
 name = "starlark"
 path = "./agent-config/starlark.md"
-hash = "sha256:6669d459b503613710603872694760587b6e7af73e31fda91b38747280c5c116"
+hash = "sha256:355daf4f61f2f3bf18ab1fba514589f1d88aa90cecb20c2951cd8ca7f6c4597f"
 
 [[rule]]
 name = "typescript-packaging"
