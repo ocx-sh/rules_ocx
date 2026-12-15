@@ -214,11 +214,14 @@ newer only.
     `config_requires_newer_ocx`, `publishers_unrecognized`,
     `index_publishers_unrecognized`, `patch_rule_unsupported`.
     `referrers_unsupported` is absent: only the write path raises it.
-  - `ocx.policy(allow_unverified = True)` is offered last, after the fix, on
-    69, 77 and 79, where a failed verification lands. It skips verification
-    for every package of the build, and a system config that requires
-    signatures refuses it (81). A signature that does not verify (65) and a
-    document (81) never get it.
+  - `ocx.policy(allow_unverified = True)` is offered only in the clause that
+    names the cause it answers, after that cause's fix: a transparency log that
+    stays down (69) and a package with no signature (79). An OS refusal or a
+    signer mismatch (77), a missing reference, tag or platform (79) and the
+    other causes of 69 carry none: a safer action exists, or it would not help.
+    It skips verification for every package of the build, and a system config
+    that requires signatures refuses it (81). A signature that does not verify
+    (65) and a document (81) never get it.
 - Config precedence, lowest first: the system file (`/etc/ocx/config.toml` on
   Linux and macOS; `%ProgramFiles%\ocx\config.toml` on Windows, `C:\Program
   Files` when `ProgramFiles` is unset, empty or POSIX-absolute; a symlink

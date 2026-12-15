@@ -493,9 +493,11 @@ _HINT_CAUSES = [
     (74, "OCX_EXTRA_CA_CERTS"),
     (75, "did not resolve"),
     (75, "dropped connection"),
+    (77, "permissions on Bazel's output base"),
     (77, "certificate identity"),
     (77, "index publisher"),
     (77, "correct the identity or issuer"),
+    (77, "do not use the package"),
     (78, "trusted_hosts"),
     (78, "platform with no build"),
     (78, "invalid or retired value"),
@@ -503,6 +505,8 @@ _HINT_CAUSES = [
     (78, "'ocx config update'"),
     (79, "no build for the requested platform"),
     (79, "drop it from the platforms list"),
+    (79, "does not exist"),
+    (79, "named explicitly"),
     (79, "Referrers API"),
     (79, "ask the publisher to sign it"),
     (80, "(401 or 403)"),
@@ -518,15 +522,22 @@ _HINT_CAUSES = [
 ]
 
 # The route a failed verification offers, and the codes where one lands: the
-# transparency log (69), the signer (77) and a missing signature (79). It is
-# the last thing a hint says, after the fix, and says it covers the whole build.
+# transparency log that stays down (69) and a missing signature (79). It sits in
+# the last clause, which opens with the one cause it answers, after that cause's
+# fix, and says it covers the whole build. The other causes of the same code, and
+# the OS-refusal and signer-mismatch causes of 77, carry none.
 _UNVERIFIED_ROUTE = "as a last resort, ocx.policy(allow_unverified = True)"
 _UNVERIFIED_SCOPE = "accepts unverified content for every package of the build"
 _UNVERIFIED_CAVEAT = "(a system config that requires signatures refuses it with exit 81)"
 _UNVERIFIED_CODES = {
-    69: "check network",
-    77: "correct the identity or issuer",
-    79: "ask the publisher to sign it",
+    69: "for a log that stays down, ",
+    79: "for a missing signature, ",
+}
+
+# The clause the route may not share with: the causes of the same code it does not answer.
+_UNRELATED_CAUSES = {
+    69: ["TLS certificate", "registry or index error", "check network", "public key"],
+    79: ["does not exist", "no build for the requested platform", "named explicitly", "drop it from the platforms list"],
 }
 
 def _sysexit_hints_test_impl(ctx):
@@ -548,18 +559,31 @@ def _sysexit_hints_test_impl(ctx):
     for code, fragment in _HINT_CAUSES:
         asserts.true(env, fragment in SYSEXIT_HINTS[code], "sysexit {} hint omits '{}'".format(code, fragment))
 
-    # The unverified route sits on the codes where a verification failure
-    # lands, after the fix, last, with the build-wide scope and the
-    # system-config caveat, and nowhere else.
+    # The unverified route sits only on the codes where a verification failure
+    # it answers lands, in the last clause, which opens with its cause.
     for code in _DOCUMENTED_SYSEXITS:
         hint = SYSEXIT_HINTS[code]
-        offered = _UNVERIFIED_ROUTE in hint
-        asserts.equals(env, code in _UNVERIFIED_CODES, offered, "sysexit {}: the unverified route".format(code))
-        if offered:
-            asserts.true(env, _UNVERIFIED_SCOPE in hint, "sysexit {}: the route covers the whole build".format(code))
-            asserts.true(env, hint.endswith(_UNVERIFIED_CAVEAT), "sysexit {}: the route comes last, with the system-config caveat".format(code))
-            fix_at = hint.find(_UNVERIFIED_CODES[code])
-            asserts.true(env, 0 <= fix_at and fix_at < hint.find(_UNVERIFIED_ROUTE), "sysexit {}: the fix comes before the route".format(code))
+        asserts.equals(env, code in _UNVERIFIED_CODES, _UNVERIFIED_ROUTE in hint, "sysexit {}: the unverified route".format(code))
+        if code not in _UNVERIFIED_CODES:
+            continue
+        clauses = hint.split("; ")
+        route = clauses[-1]
+        asserts.true(env, route.startswith(_UNVERIFIED_CODES[code] + _UNVERIFIED_ROUTE), "sysexit {}: the route is the last clause and names its cause".format(code))
+        asserts.true(env, _UNVERIFIED_SCOPE in route, "sysexit {}: the route covers the whole build".format(code))
+        asserts.true(env, route.endswith(_UNVERIFIED_CAVEAT), "sysexit {}: the route ends with the system-config caveat".format(code))
+        asserts.equals(env, 1, hint.count(_UNVERIFIED_ROUTE), "sysexit {}: the route is said once".format(code))
+        for cause in _UNRELATED_CAUSES[code]:
+            asserts.true(env, cause in hint, "sysexit {}: the hint names '{}'".format(code, cause))
+            asserts.false(env, cause in route, "sysexit {}: the route does not follow '{}'".format(code, cause))
+
+    # The fix comes before the route.
+    for code, fix in {69: "check network", 79: "ask the publisher to sign it"}.items():
+        hint = SYSEXIT_HINTS[code]
+        asserts.true(env, 0 <= hint.find(fix) and hint.find(fix) < hint.find(_UNVERIFIED_ROUTE), "sysexit {}: the fix comes before the route".format(code))
+
+    # 77 names two causes, neither of which the opt-out answers: an OS refusal
+    # and a signer the policy refuses are both met with a fix or "do not use".
+    asserts.false(env, "allow_unverified" in SYSEXIT_HINTS[77], "sysexit 77: neither a permission refusal nor a signer mismatch is met with the opt-out")
 
     # A broken signature is reported, never answered with the opt-out.
     asserts.false(env, "allow_unverified" in SYSEXIT_HINTS[65], "sysexit 65: a signature that does not verify is not met with the opt-out")

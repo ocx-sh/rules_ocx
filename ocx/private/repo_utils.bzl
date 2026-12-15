@@ -107,10 +107,11 @@ CONFIG_TAIL = ("; if the error above names a setting instead, ocx refused it —
                "host resolving to a private address (allow it in " +
                "[registries.\"<ns>\"].trusted_hosts), or a config.toml / ocx.toml value")
 
-# `ocx.policy(allow_unverified = True)` sets OCX_NO_VERIFY, which skips verification
-# for every package of the build, so a hint offers it last, after the fix. A system
-# config that requires signatures refuses it (exit 81, `no_verify_refused`); a
-# document (81) and a signature that does not verify (65) never get it.
+# `ocx.policy(allow_unverified = True)` sets OCX_NO_VERIFY, which skips verification for
+# every package of the build, so a hint offers it only in the clause naming the one cause
+# it answers (a log that stays down, 69; a missing signature, 79), never for an OS refusal,
+# a signer mismatch (77) or a missing reference (79), where a safer action exists. A system
+# config that requires signatures refuses it (81); a signature that fails (65) never gets it.
 UNVERIFIED_ROUTE = ("as a last resort, ocx.policy(allow_unverified = True) in MODULE.bazel " +
                     "accepts unverified content for every package of the build (a system " +
                     "config that requires signatures refuses it with exit 81)")
@@ -166,7 +167,7 @@ SYSEXIT_HINTS = {
          "permissions on Bazel's output base), or the signature check refused the signer: its " +
          "certificate identity or issuer, or the index publishers; correct the identity or " +
          "issuer the `[[trust.policy]]` (or the index's publishers) expects, or do not use the " +
-         "package; " + UNVERIFIED_ROUTE),
+         "package"),
     78: ("configuration error — ocx refused a setting or document: ocx.lock missing ('ocx lock'), " +
          "of a version this ocx does not understand, or an ocx.toml that is not valid; a " +
          "platform with no build in ocx.lock ('ocx update', or drop it from the platforms " +
@@ -183,7 +184,7 @@ SYSEXIT_HINTS = {
          "project's ocx.toml, config, a blob dir) does not exist; or the package has no " +
          "signature a trust policy requires (a registry with neither the OCI Referrers API nor " +
          "a referrers fallback tag reads as unsigned): ask the publisher to sign it, or use a " +
-         "registry that serves referrers; " + UNVERIFIED_ROUTE),
+         "registry that serves referrers; for a missing signature, " + UNVERIFIED_ROUTE),
     80: ("authentication failed — the registry rejected the credentials for this reference (401 " +
          "or 403), a proxy refused the tunnel (407), or a credential helper failed; run " +
          "'ocx login <registry>', or fix the OCX_AUTH_<registry>_* variables, the proxy " +
