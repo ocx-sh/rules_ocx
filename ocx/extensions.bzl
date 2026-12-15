@@ -76,8 +76,9 @@ _project = tag_class(
                   "host's discovered config — not the project ocx.toml; sets OCX_CONFIG for " +
                   "every invocation, overriding an ambient one, and is watched. A " +
                   "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root, and a " +
-                  "`[[trust.policy]]` in it verifies every fetch of the declaration, which is " +
-                  "where a build that relies on a policy puts it. Bazel watches this file and " +
+                  "`[[trust.policy]]` in it verifies the fetches of the packages its scope " +
+                  "covers, which is where a build that relies on a policy puts it. Bazel " +
+                  "watches this file and " +
                   "nothing it points at, so prefer the inline forms `trusted_root_json`, " +
                   "`extra_ca_certs_pem` and `key_pem` over their path forms. The path may " +
                   "not contain the OCX_CONFIG list separator (`:`, `;` on Windows), and an ambient " +
@@ -135,8 +136,9 @@ _package = tag_class(
                   "host's discovered config — not the project ocx.toml; sets OCX_CONFIG for " +
                   "every invocation, overriding an ambient one, and is watched. A " +
                   "`[sigstore.\"<host>\"]` table in it pins a Sigstore trusted root, and a " +
-                  "`[[trust.policy]]` in it verifies every fetch of the declaration, which is " +
-                  "where a build that relies on a policy puts it. Bazel watches this file and " +
+                  "`[[trust.policy]]` in it verifies the fetches of the packages its scope " +
+                  "covers, which is where a build that relies on a policy puts it. Bazel " +
+                  "watches this file and " +
                   "nothing it points at, so prefer the inline forms `trusted_root_json`, " +
                   "`extra_ca_certs_pem` and `key_pem` over their path forms. The path may " +
                   "not contain the OCX_CONFIG list separator (`:`, `;` on Windows), and an ambient " +

@@ -84,7 +84,7 @@ def update_env(no_config, config, allow_unverified, allow_yanked):
 def update_config_error(name, config, is_windows):
     """The refusal of a declared `config` path ocx would split inside OCX_CONFIG (pure).
 
-    The same check the vendor runs apply: OCX_CONFIG is a path list, so a
+    This is the check the vendor runs: OCX_CONFIG is a path list, so a
     separator in the file's path would name two files.
 
     Args:

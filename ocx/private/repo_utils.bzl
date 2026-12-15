@@ -110,9 +110,9 @@ CONFIG_TAIL = ("; if the error above names a setting instead, ocx refused it —
 
 # `ocx.policy(allow_unverified = True)` sets OCX_NO_VERIFY, which skips verification for
 # every package of the build, so a hint offers it only in the clause naming the one cause
-# it answers (a log that refuses to serve its key, 69; a missing signature, 79), never for an OS refusal,
-# a signer mismatch (77) or a missing reference (79), where a safer action exists. A system
-# config that requires signatures refuses it (81); a signature that fails (65) never gets it.
+# it answers (a log that refuses its key, 69; a missing signature, 79), never for an OS
+# refusal, a signer mismatch (77) or a missing reference (79), where a safer action exists.
+# A system config requiring signatures refuses it (81); a failed signature (65) never gets it.
 UNVERIFIED_ROUTE = ("as a last resort, ocx.policy(allow_unverified = True) in MODULE.bazel " +
                     "accepts unverified content for every package of the build (a system " +
                     "config that requires signatures refuses it with exit 81)")
