@@ -408,8 +408,7 @@ def test_row_url_guard_allowlists_the_asset_shape_instead_of_blocking_separators
     ):
         assert not bump_ocx.on_release_host(bad), f"on_release_host accepted {bad!r}"
 
-    # Every C0 control, DEL and space, not just the four that were once
-    # blocklisted: urlsplit() lstrips WHATWG C0-or-space, so a *leading*
+    # Every C0 control, DEL and space, not a short blocklist of them: urlsplit() lstrips WHATWG C0-or-space, so a *leading*
     # \x01-\x08, \x0b, \x0c or \x0e-\x20 is dropped during parsing and never
     # seen by any check downstream of it, while staying in the stored url.
     for c in [chr(i) for i in range(0x21)] + ["\x7f"]:
@@ -442,15 +441,13 @@ def test_row_validate_refuses_a_filename_it_cannot_type():
 
 def test_row_validate_refuses_a_tag_or_filename_that_is_not_one_path_segment():
     """The mirror path. artifact_url() in ocx/private/manifest.bzl
-    composes the mirror url as <mirror>/<tag>/<filename>, and neither field was
-    reaching a check: `tag` appeared only inside die() message interpolation,
-    `filename` only through ext_of(), which is an endswith. So tag="../../../.."
-    with a filename to match walks out of the release directory inside whatever
-    OCX_INSTALL_MIRROR_URL points at — the scheme and authority are the
-    operator's, but the path below them is not, which matters when the mirror
-    is a shared artifact proxy. The sha256 is in the same row, so nothing else
-    catches it. Same one-segment charset as the url path, because these two
-    fields are literally the two segments of it.
+    composes the mirror url as <mirror>/<tag>/<filename>. Without a check on the
+    two fields, tag="../../../.." with a filename to match walks out of the
+    release directory inside whatever OCX_INSTALL_MIRROR_URL points at: the
+    scheme and authority are the operator's, but the path below them is not,
+    which matters when the mirror is a shared artifact proxy. The sha256 is in
+    the same row, so nothing else catches it. Same one-segment charset as the
+    url path, because these two fields are literally the two segments of it.
     """
     for field, bad in (
         ("tag", "../../../.."),
@@ -705,9 +702,9 @@ def test_wiring_check_path_validates_the_committed_snapshot():
 def test_wiring_check_validates_every_committed_row_not_just_the_pinned_one():
     """Per-row bar x the committed file. --check is the only guard a PR that *edits*
     dist/dist.json ever meets: `task lint` runs it, and the refresh guards
-    (additions only) only run when the script fetches. Scoping check_row() to the pinned
-    version left every other row unexamined — a hand-edited row for a version
-    nobody pins today is still a url+sha256 pair ocx.download(version = ...)
+    (additions only) only run when the script fetches. A check_row() scoped to the
+    pinned version would leave every other row unexamined — a hand-edited row for
+    a version nobody pins is still a url+sha256 pair ocx.download(version = ...)
     selects, and the file is linguist-generated, so GitHub collapses the diff
     that carries it. The next scheduled refresh would trip on the rewrite, but
     blames upstream rather than the commit that made it."""
@@ -777,9 +774,9 @@ def test_wiring_a_scheduled_run_with_nothing_new_upstream_exits_clean():
 
 def test_wiring_a_poisoned_added_row_blocks_both_write_paths():
     """Additions only, end to end. 8 rows of a version nobody pins — channel nightly,
-    "z"*64, an off-host url — used to land in the committed snapshot on both
-    write paths, because validate() only ever inspects the pinned version and
-    --check then re-validates only the pin, so they persisted. dist/dist.json
+    "z"*64, an off-host url — would land in the committed snapshot on both write
+    paths if validate() inspected only the pinned version and --check then
+    re-validated only the pin: they would persist unexamined. dist/dist.json
     is `linguist-generated`, so GitHub collapses the diff that carries them.
     Neither path may write."""
     committed = manifest("0.7.1", "0.7.2")
@@ -880,7 +877,7 @@ def test_wiring_the_bump_path_writes_the_fetched_bytes_verbatim():
         assert '"0.7.3"' in (tmp / "workflows" / "ci.yml").read_text(), "the bump must move the CI pins"
 
 
-# --- helper: version_key already has a body; these must pass today ----------
+# --- helper: version_key ----------------------------------------------------
 
 
 def test_version_key_orders_numerically_and_dies_on_junk():
