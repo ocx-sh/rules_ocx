@@ -96,7 +96,7 @@ Use `error` in CI to catch a declaration that was added without its lock.
 ## Merge the lock file
 
 Tell git to merge `MODULE.bazel.lock` with the Bazel merge driver, one key at a time.
-Add this line to `.gitattributes`:
+Add this line to the `.gitattributes` of your own repository:
 
 ```ini
 MODULE.bazel.lock merge=bazel-lockfile-merge

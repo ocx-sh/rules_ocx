@@ -45,7 +45,7 @@ Bounds that bind this record:
 - A fact hit makes no request and runs no ocx. The extension is `reproducible = True`, so it runs once per changed input or new output base.
 - No flag re-resolves a fact. A value read with `module_ctx.getenv` is a recorded input, so a changed `--repo_env` runs the extension again with the stored facts still passed in. That is what `RULES_OCX_UPDATE` uses.
 - Under `--lockfile_mode=error` a fact miss still runs the extension, and then Bazel fails with its "has changed its facts" text.
-- Bazel's lockfile merge driver (`MODULE.bazel.lock merge=bazel-lockfile-merge` in `.gitattributes`) merges `facts` per key.
+- A consumer repository can register Bazel's lockfile merge driver with the line `MODULE.bazel.lock merge=bazel-lockfile-merge` in its own `.gitattributes`, which merges `facts` per key. That is advice to a consumer repository: rules_ocx ships no such line, and this repository's own `.gitattributes` merges its lockfile with `merge=union`.
 
 ## Decision Drivers
 

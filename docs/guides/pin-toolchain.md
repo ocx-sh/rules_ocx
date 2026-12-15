@@ -91,7 +91,7 @@ Developers run the pinned versions with `ocx exec`.
 $ ocx exec -- shellcheck --version
 ```
 
-This repository does the same for its own tools: `ocx exec -- bazelisk` runs the Bazel launcher pinned in its `ocx.toml`.
+This repository does the same for its own tools: `ocx exec -g test -- bazelisk` runs the Bazel launcher that the `test` group of its `ocx.toml` pins.
 
 ## Check the result
 

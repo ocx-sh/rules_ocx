@@ -51,8 +51,8 @@ Pin the digest in the identifier or use an index snapshot: see [Fail CI on a sta
 ## The launcher
 
 The launcher of a tool is a small native program, not a script.
-It applies the environment the manifest lists for the tool and starts the binary.
 It finds its record file `NAME.launch` beside the path it was started by.
+It applies the environment that `.launch` record lists and starts the binary.
 It finds its root through the runfiles tree of the action, then through the runfiles manifest.
 It exits 78 and names the candidates it rejected when neither gives it a root.
 

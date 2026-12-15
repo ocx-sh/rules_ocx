@@ -33,8 +33,9 @@ newer only.
   snapshot by walking the `--index` directory and recording each file's length
   and Starlark's 32-bit `hash()`, so a changed file is a miss up to a hash
   collision (`.agents/adr/adr_0003_package_locking.md`, § Fact key and value).
-  A declared platform without a build surfaces ocx's
-  exit-78 text from that run, which names the platform. Every set repository
+  A declared platform without a build surfaces ocx's text from that run, which
+  names the platform: exit 78 (`no_host_platform_manifest`) for a project, exit
+  79 (`package_not_found`) for a package. Every set repository
   cross-checks its real manifest against the fact (platform, tools and, where
   the fact records one, the root digest) and fails naming the fix for its kind
   (`bazel mod deps --lockfile_mode=update`; `bazel run @<hub>//:update` for an
@@ -176,13 +177,21 @@ newer only.
   `vendor.{link_modes.{symlink, hardlink}, packages[].{identifier,
   pinned_identifier, digest, package_dir, content_dir, entrypoints_dir?,
   symlinks[].{path, link_target}, hardlinks[].files}, launchers[].{name,
-  launcher_path, record_path}}`. It treats the manifest as untrusted: every path
-  is label-safe, stays under its `content_dir`, link targets are relative and
-  are resolved through the declared links so a chain cannot climb out of the
-  tree, exact duplicate paths are refused (paths that differ only by case are
-  legitimate package content, e.g. terminfo), tag and tool names are one safe
-  segment. A manifest whose platform differs from the requested one, or a
-  Windows set that lists links, fails.
+  launcher_path, record_path}}`. It treats the manifest as untrusted. Every path
+  field is a non-empty relative path of label-safe ASCII with no empty, `.` or
+  `..` segment (on Windows also no device name and no trailing dot or space),
+  and the checks differ by field: `content_dir` and `entrypoints_dir` lie under
+  their `package_dir`; a symlink `path` and every hard-linked file lie under
+  their package's `content_dir`; `package_dir`, `launcher_path` and
+  `record_path` have no directory to lie under, but `record_path` is in the same
+  directory as its `launcher_path`. A link target is relative, is resolved
+  lexically and through the other declared links (at most 40 expansions), and
+  may not climb out of `content_dir`. Exact duplicate symlink paths, a symlink
+  that is also a hard-linked file and a symlink below another symlink are
+  refused (paths that differ only by case are legitimate package content, e.g.
+  terminfo); a hard-link group needs at least two paths. Launcher names are one
+  safe segment and unique, and so are tag names. A manifest whose platform
+  differs from the requested one, or a Windows set that lists links, fails.
 - Sysexits: ocx names the caller's next action with the code and the cause
   with the `error.detail` slug. `SYSEXIT_HINTS` (`ocx/private/repo_utils.bzl`)
   maps each code a repository rule can reach to a `fail()` naming the
