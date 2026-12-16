@@ -5,7 +5,7 @@ lock_version = 1
 declaration_hash_version = 1
 declaration_hash = "sha256:0b3c0cbec30f8285481b4dbbcdcee0658c519fce74bcee9c542032aeac2004ff"
 generated_by = "grim 0.14.3"
-generated_at = "2026-10-11T22:54:46Z"
+generated_at = "2026-12-02T07:11:43Z"
 
 [[skill]]
 name = "bazel-adopt"
@@ -116,7 +116,7 @@ bundle_tag = "latest"
 [[skill]]
 name = "update-dist"
 path = "./agent-config/update-dist"
-hash = "sha256:50988c38a671902ef550f2c1ac1a2d3d0c189325bc36a1eeabaf9e7b53e037f8"
+hash = "sha256:91bae9d62ed014d106aa76e86cf7426542bb326ab1d14da00ad1793d8c79870a"
 
 [[rule]]
 name = "bazel-quality"
@@ -143,7 +143,7 @@ tag = "latest"
 [[rule]]
 name = "dist-snapshot"
 path = "./agent-config/dist-snapshot.md"
-hash = "sha256:87989cb39893dca7fe23daa3c3c75b2d8b6c18183abb09c33c154018aecd79cb"
+hash = "sha256:2a8c1723c5f92deadc0b6298972a4c07108aa5c5d565745c77fb6f3ed0421395"
 
 [[rule]]
 name = "docs-quality"
@@ -154,7 +154,7 @@ bundle_tag = "latest"
 [[rule]]
 name = "mirror-auth"
 path = "./agent-config/mirror-auth.md"
-hash = "sha256:3f48e3badf0fd9336e31b34da1699c6982d995d441539351dda4234c488da19a"
+hash = "sha256:5b7b9f2134fbc2c4fba233cafea245ad94c7b88885e760dd48bdf35b354efcf1"
 
 [[rule]]
 name = "powershell-quality"
@@ -165,7 +165,7 @@ bundle_tag = "latest"
 [[rule]]
 name = "release"
 path = "./agent-config/release.md"
-hash = "sha256:26925298c0336ec9214ca690e916f9a6414b49df6e0f02d0ae45b115a61e6c94"
+hash = "sha256:4a8a4b6f092385f4c196886461abb30308268a78bd76db630a3492b1be069157"
 
 [[rule]]
 name = "shell-quality"
@@ -176,7 +176,7 @@ bundle_tag = "latest"
 [[rule]]
 name = "starlark"
 path = "./agent-config/starlark.md"
-hash = "sha256:b6cee0322d4ac4b690aba9361c79ed0213fbda48115484a5f329bb5622f88d02"
+hash = "sha256:355daf4f61f2f3bf18ab1fba514589f1d88aa90cecb20c2951cd8ca7f6c4597f"
 
 [[rule]]
 name = "typescript-packaging"

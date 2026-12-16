@@ -1,285 +1,332 @@
 # rules_ocx (bazel-ocx)
 
 Bazel module extension + repository rules provisioning tools via the OCX
-package manager (https://ocx.sh, source at `../ocx`). Successor to the
-in-tree draft ocx-sh/ocx#12.
+package manager (https://ocx.sh, source at `../ocx`). Supports ocx 0.7.0 and
+newer only.
 
 ## Architecture (load-bearing)
 
 - **One extension** `//ocx:extensions.bzl%ocx`, tag classes `download`
   (root-only), `project` (root-only), `package`, `policy` (root-only, at most
-  one). Extension impl is a pure function of tags → `reproducible = True`. All
-  host detection happens in repository rules.
+  one). Each `project`/`package` tag yields one hub repository named by the tag
+  and one set repository per entry of its `platforms` (`<name>_<slug>`).
+- **Vendor, not launch.** A set repository runs
+  `ocx vendor -o <repo>/.vendor_out -p <platform> --symlink-mode skip --hardlink-mode copy [-g …] [names…]`
+  (`ocx package vendor` for the package tier), moves every top-level entry
+  (`manifest.json`, `l/`, `p/<HEX16>/{c,e}`) into the repository, finds the
+  files by an iterative `readdir` walk of `l/` and `p/` (no file list is read
+  from the manifest) and generates one `BUILD.bazel`. Launcher and record
+  paths come from `vendor.launchers`, symlinks from
+  `vendor.packages[].symlinks`; rules_ocx derives no file name. Tools run through
+  the native launcher and its `.launch` record that ocx writes: no ocx, no
+  `OCX_HOME`, no network at action time, so the tree runs under remote
+  execution. The launcher finds its root through the runfiles tree, then the
+  runfiles manifest, so a Windows build needs no `--enable_runfiles`; this
+  repository's root `.bazelrc` keeps it for its own `sh_test`s. Reserved names
+  (`BUILD`, `WORKSPACE`, …, matched case-insensitively) inside a package are
+  found by the same walk, moved to `_ocx_reserved/<n>` and declared back at their path.
+- **Facts.** What the hub needs before any set is fetched (tool names and
+  kinds per platform) is a *fact* stored in
+  `MODULE.bazel.lock`, keyed by the tag and checked against the tag's inputs
+  (`ocx/private/facts.bzl`). A hit runs no ocx and makes no request; a miss runs
+  `ocx vendor --manifest-only` once per platform. A fact of kind `index` tracks its
+  snapshot by walking the `--index` directory and recording each file's length
+  and Starlark's 32-bit `hash()`, so a changed file is a miss up to a hash
+  collision (`.agents/adr/adr_0003_package_locking.md`, § Fact key and value).
+  ocx completes a published snapshot's derived catalog (`<registry>/c/index.json`)
+  during a resolve. The extension takes one watched walk per snapshot directory
+  and every declaration of it decides on that walk; each missed declaration then
+  records one unwatched walk taken after the last resolve of the evaluation, so
+  declarations that share a directory record the same state. A checkout without
+  the catalog costs one ocx run per declaration and then matches the lock, and
+  the snapshot is committed whole, as ocx leaves it.
+  A declared platform without a build surfaces ocx's text from that run, which
+  names the platform: exit 78 (`no_host_platform_manifest`) for a project, exit
+  79 (`package_not_found`) for a package. Every set repository
+  cross-checks its real manifest against the fact (platform, tools and, where
+  the fact records one, the root digest) and fails naming the fix for its kind
+  (`bazel mod deps --lockfile_mode=update`; `bazel run @<hub>//:update` for an
+  `index`). A fact value carries `"v": 1`; a stored value of another version or
+  shape is a miss.
+  A fact covers the `ocx.lock` text, not `ocx.toml`, `config`, `no_config`, the
+  policy or the ocx version, and the toml is read on a miss only. The set
+  repository watches `ocx.toml` and `ocx.lock`, so a toml edit that changes
+  `[tools]` or `[group.*.tools]` without `ocx lock` keeps the fact hit and
+  fails at the set fetch with ocx's exit 65 (`lock_stale`, hint `ocx lock`);
+  `[env]` and `[package]` edits keep the lock current. Verification runs at
+  every set fetch, so a fact computed under `allow_unverified` decides only
+  the tool names.
+- **Update targets.** Each tag has a kind: `project`, `pinned` (digest in the
+  identifier), `index` or `tag`. A `tag` fact holds one platform manifest digest
+  per platform, so a moved tag changes nothing until `bazel mod deps
+  --lockfile_mode=update --repo_env=RULES_OCX_UPDATE=<names>`. Only a `project`
+  (its `ocx.toml` and `ocx.lock`, named so and in one package, in the main
+  repository) and an `index` (its snapshot in the main repository) get a target:
+  `@<hub>//:update`, an alias of `@ocx_update//:hub_<name>`, which is the fetched
+  `ocx` binary itself (`ocx/private/update_repo.bzl`, one symlink rule) with the
+  declaration's arguments (`--project <toml> update --no-pull [-g …] [bindings]`
+  or `--index <dir> index update <identifier>`, each single-quoted for Bazel's
+  `args` tokenizer) and its environment (`RunEnvironmentInfo`) baked in;
+  arguments after `--` follow the baked ones. It runs against the user's own
+  `OCX_HOME` (`update_env` sets none), with the pinned rows of the env table
+  plus `OCX_NO_CONSENT=1`, so no shell-activation consent stamp lands under
+  `$OCX_HOME/state/projects/`. A `project` update rewrites `ocx.lock`, renders
+  the toolchain home `<project dir>/.ocx/toolchain` beside `ocx.toml` (it holds
+  its own `.gitignore`) and writes a render marker under
+  `$OCX_HOME/state/projects/<key>/`: `ocx update` has no flag that skips the
+  render, and `OCX_TOOLCHAIN_DIR` only relocates it. An `index` update writes
+  inside the snapshot directory only (tag roots, the catalog entry and, for a
+  published source, a missing `<registry>/config.json`). It runs no Bazel: the extension
+  watches the lock and the snapshot, so `MODULE.bazel.lock` follows on the next
+  Bazel command. No all-declarations target. A set `RULES_OCX_UPDATE` prints a
+  warning on every evaluation. Behaviour per `--lockfile_mode` →
+  `.agents/adr/adr_0003_package_locking.md`.
 - **`@ocx_tool`**: pinned ocx binary, downloaded per the vendored
-  `dist/dist.json` (snapshot of https://setup.ocx.sh/dist.json),
-  sha256-enforced. **Floor: ocx ≥ 0.6.1** (`MIN_OCX_VERSION`), because
-  `env`/`exec` take `--pinned` and ocx reads `OCX_NO_CONSENT` only from
-  0.6.1 (and the lazy project launcher re-enters `ocx exec` — `ocx run` is
-  hidden-and-warning in 0.6, deleted in 0.7) — `ocx.download(version = …)`
-  below it fails before any download. Mirror knobs (site settings, env-only — no attrs):
-  `OCX_INSTALL_DIST_URL` (manifest), `OCX_INSTALL_MIRROR_URL` (artifact host,
-  `<mirror>/<tag>/<filename>`). A manifest URL whose last path segment is
-  `<64 lowercase hex>.json` (www-setup's `dist_pin_digest` convention) is
-  fetched with that digest enforced; any other name is fetched unverified, as
-  before.
-- **Project tier** (`ocx.project`): watches ocx.toml+ocx.lock (`ctx.watch` —
-  `ctx.path(label)` registers nothing since Bazel 7.1); runs
-  `ocx lock --check` → `ocx pull` → `ocx --format json env --pinned` →
-  `ocx --format json inspect --closure`. `pull` alone runs against a copy of
-  ocx.toml+ocx.lock inside the repository: since 0.6.1 it renders the toolchain
-  home `<project dir>/.ocx/toolchain` and re-saves ocx.lock, and neither may
-  land in the checkout; the rest stay on the checkout, where a relative
-  `[env]` path resolves. Renders a launcher per executable the
-  closure's interface surface declares. **Package tier** (`ocx.package`):
-  runs `ocx --format json package install/which/env`, then
-  `package inspect --closure` (`[-p platform]` throughout); symlinks store
-  `content/` + `entrypoints/`. Both skip the closure call for a foreign
-  platform (no launchers there) and fall back to scanning the composed PATH
-  when a package declares no complete `binaries`.
-- Shared `OCX_HOME` (~/.ocx) by default — repo rules are unsandboxed; the
-  content-addressed store is the design win. Two independent opt-outs:
-  `isolated_home = True` moves the store into the repository, which drops the
-  `$OCX_HOME`-rooted config tiers from the watch set but still loads and
-  watches `/etc` (POSIX only) and the user config dir; `no_config = True` is
-  the config-ambience one.
+  `dist/dist.json` (snapshot of https://setup.ocx.sh/dist.json, releases
+  at or above the floor only; empty until an ocx 0.7.0 release is published),
+  sha256-enforced. **Floor: ocx ≥ 0.7.0** (`MIN_OCX_VERSION`): rules_ocx reads
+  the `manifest.json` (`schema_version` 1) that `ocx vendor` of 0.7.0 writes.
+  `ocx.download(version = …)` below the floor fails before any download, and
+  the `ocx version` of an `OCX_INSTALL_BINARY` build is checked against it. Each
+  host resolves exactly one release triple (Windows: `*-pc-windows-gnullvm`).
+  Mirror knobs (site settings, env-only): `OCX_INSTALL_DIST_URL` (manifest),
+  `OCX_INSTALL_MIRROR_URL` (artifact host, `<mirror>/<tag>/<filename>`). An
+  `OCX_INSTALL_BINARY` + `OCX_INSTALL_BINARY_SHA256` pair replaces the download
+  with a local build; a mismatch fails.
+- Every ocx run of the extension and the repository rules gets a fresh scratch
+  `OCX_HOME` inside its working directory, deleted before return except in
+  the extension (`module_ctx` has no `delete`); the client's
+  own home is never read. `HOME`, Docker configuration and the rest of the
+  process environment are inherited, so credential helpers work. The update
+  targets run in the user's own shell and home instead.
 - **Policy tier** (`ocx.policy`, root-only, at most one): the build's
   *signature and yank* posture is a function of `MODULE.bazel` alone.
-  `allow_unverified` (→ `OCX_NO_VERIFY`, ocx's own documented equivalent of
-  `--no-verify`) and `allow_yanked` (→ `OCX_ALLOW_YANKED`) are **explicit-only** —
-  never read from the ambient environment, always written, so an exported CI
-  variable cannot decide what a build verifies or accepts. A non-root or
-  duplicate tag `fail()`s before any repo is declared — root-only governs the
-  `ocx.policy` **tag**, not the module graph: a module driving
-  `ocx_project_repo`/`ocx_package_repo` from `//ocx:defs.bzl` directly sets
-  its own attrs. `resolve_policy()` is the pure reducer; the resolved triple
-  is threaded into every
-  `ocx_project_repo`/`ocx_package_repo` (the hub gets none — it runs no ocx).
-  It cannot *enable* verification: ocx attaches that only under an operator
-  `[[trust.policy]]`, so with none configured the defaults are a no-op, and
-  `no_config = True` prunes the discovered tier that would carry one.
+  `allow_unverified` (→ `OCX_NO_VERIFY`) and `allow_yanked` (→ `OCX_ALLOW_YANKED`)
+  are **explicit-only** — never read from the ambient environment, always
+  written, so an exported CI variable cannot decide what a build verifies or
+  accepts. A non-root or duplicate tag `fail()`s before any repo is declared.
+  It cannot *enable* verification: a fetch verifies a package only when a
+  `[[trust.policy]]` of the config covers it or when the registry's
+  `signatures` setting (`if_declared`, the default: the publishers the package
+  declares in the index; `required`: refuse a package that declares none; `off`)
+  asks for it. The publishers count only from a committed copy of the package
+  root, which a fetch's scratch `OCX_HOME` lacks: a digest-pinned request (every
+  `project`, `pinned` and `tag` set fetch) verifies nothing by default, and
+  `required` refuses it (exit 81); the `tag` fact run and an `index` snapshot
+  read the publishers. A `[[trust.policy]]` in the `config` file verifies every
+  kind. `allow_unverified` writes `OCX_NO_VERIFY=1` on every call: for every
+  registry of the build it turns off the signature check of every package
+  (publishers and `[[trust.policy]]`), the refusals that check raises and the
+  signed index-catalog check (`index_signature = "enforce"` included). Only a
+  `signatures = "required"` that the system config locks for a registry refuses
+  it (exit 81, `no_verify_refused`); a locked `[[trust.policy]]` or
+  `index_signature` does not, and a document (config layer, patch rule set) has
+  no opt-out. `no_config = True` drops the user, home and managed tiers, a
+  policy or setting there included, and keeps the sections the system config
+  locks and the `config` file, so a build that relies on a policy puts it in
+  `config`.
 
 ## Invariants — do not violate
 
 1. **Never re-implement OCX internals in Starlark**: no OCI protocol, no
    registry auth, no index/object-store layout knowledge, no lockfile
-   parsing. The `ocx` CLI is the only interface; its `--format json` shapes
-   (env entries, which paths, install report, closure surface) are the parse
-   surface.
-2. The ocx CLI is version-unstable: `DEFAULT_OCX_VERSION`
-   (`ocx/private/versions.bzl`) and `dist/dist.json` bump **together**.
-3. Extension impls: no `module_ctx.os`, no getenv — repository rules only.
+   parsing. The `ocx` CLI is the only interface. The `manifest.json` that
+   `ocx vendor` writes is the one ocx document rules_ocx parses
+   (`ocx/private/vendor_manifest.bzl`); no other ocx report is read. The text
+   of `ocx.lock` is stored in a fact and never parsed.
+2. `ocx vendor`, `ocx package vendor`, export and import are *experimental* in
+   ocx 0.7.x: any 0.7.x release may change them, and the manifest carries no
+   compatibility baseline. rules_ocx therefore keeps an exact ocx pin:
+   `DEFAULT_OCX_VERSION` (`ocx/private/versions.bzl`) and `dist/dist.json` bump
+   **together**, and every ocx bump re-verifies the manifest reader (the
+   `update-dist` skill).
+3. Extension impls may read `module_ctx.os`, read the tag's `ocx.lock` with
+   `module_ctx.read` (its `ocx.toml` only on a miss), walk and read every file
+   of an index snapshot, read the `OCX_INSTALL_*` variables and
+   `RULES_OCX_UPDATE`, download ocx and run `ocx vendor --manifest-only`, and
+   only to compute facts that miss. Nothing else: no other getenv, no watch of ambient
+   config, never a credential or secret variable. The run inherits the process
+   environment (see the env paragraph of the CLI contract). Everything else
+   that touches the host stays in repository rules.
 4. Every sysexit **reachable from a repository rule** (table in the CLI
    contract section) maps to a fail() naming the user-fixable action, or the
    condition to check, and the exact command where one exists; 75 is retried
-   before it ever reaches a
-   fail(). 82 is deliberately absent from `SYSEXIT_HINTS` — only
-   `ocx config setup` / `ocx self setup` raise it, and invariant 5 forbids a
-   repo rule from running either; so is 86, raised only by publishing.
-5. Repository rules watch the ambient ocx config tiers — except lazy
-   `ocx.package(bins = …)`, which returns before `make_ocx_env()` and leaves
-   config resolution to the launcher at run time. (`ocx.project(bins = …)`
-   is unaffected: it calls `make_ocx_env()` — the only function that watches
-   — before the lazy branch, because `lock --check` needs the env it
-   returns.)
-   Managed config is hint-only — never run `ocx config setup/update` from a
+   before it ever reaches a fail(). 83 to 87 are retired numbers
+   (`ocx_exit::RETIRED`) and 88 is raised only by `--check`, which no rule
+   runs: none has an entry.
+5. Managed config is hint-only — never run `ocx config setup/update` from a
    repo rule, and likewise never `ocx self setup`, nor `ocx shell allow` /
    `ocx shell revoke`, which write and delete the per-project consent stamp
-   under `$OCX_HOME/state/projects/`. (0.6.0's `ocx shell` group is `allow`,
-   `completion`, `revoke`, `state`; the last two only read, but a fetch has no
-   use for either.)
-   No consent stamp is written: `ocx pull` and `ocx exec` would otherwise
-   stamp `$OCX_HOME/state/projects/<key>/consent.json` for the `--project`
-   dir, letting the prompt hook apply that project's `[env]` on `cd`
-   unprompted; the pinned `OCX_NO_CONSENT=1` (0.6.1,
-   [ocx-sh/ocx#400](https://github.com/ocx-sh/ocx/issues/400)) suppresses
-   it at fetch time and in every lazy launcher. What `pull` still writes
-   under that key is a `render_stamp.json` for the repository-local copy
-   (above) — shared `$OCX_HOME`, keyed on an output-base path, inert.
+   under `$OCX_HOME/state/projects/`. `ocx vendor` writes no consent stamp.
 
-## Two-tier ocx CLI contract (verified against 0.6.2)
+## ocx CLI contract
 
-- `ocx --format json env` → `{"entries":[{"key","value","type":"path"|"constant"|"list"
-  [,"separator"]}], "binaries":[…],"entrypoints":[…],"integrations":[…],
-  "advisories":[…]}` (ordered). Parsing `.entries` only stays correct — the
-  three sibling arrays are always serialized (empty when there is nothing) and
-  none becomes a target; `entries[].source` appears only with `--show-patches`,
-  as the object `{kind:"patch", rule, companion}`. A consumer
-  applies entries by **prepending** each `path` one in list order
-  (move-to-front dedup), so effective search precedence per key is the
-  *reverse* of the list — ocx pushes the synthetic `<pkg>/entrypoints` PATH
-  entry last precisely so entrypoint launchers shadow `bin/`. A `list` entry
-  instead **appends** at the back with move-to-back dedup, folded on its
-  `separator` (absent ⇒ a space), and an empty value is a no-op that must not
-  bring the key into existence — `append_unique()`/`fold_lists()` replay both.
-  A `type` outside those three is shape drift → fail() naming the pin to move
-  in the consumer's terms (upgrade rules_ocx, or `ocx.download(version = …)`),
-  never the private constant; folding it into a constant would silently
-  *replace* an environment ocx would have extended.
-- **Always `--pinned` on project `env`/`exec`.** Since 0.6.1 both compose
-  through `<project>/.ocx/toolchain/links/…` by default (ladder `--pinned` ▸
-  ocx.toml `pinned` ▸ `OCX_TOOLCHAIN_PINNED` ▸ links), and an unpinned `exec`
-  heals missing links by writing that tree. `--pinned` composes the
-  digest-pinned store paths — 0.6.0's only answer — and writes nothing. The
-  package tier has no toolchain home.
-- **Lazy composition is refused on every eager path** (`EAGER_LAZY_MODE`).
-  `ocx pull` writes a shim tree instead of content when the ladder
-  `--lazy-mode ▸ [package."<id>"] ▸ [group.<g>] ▸ toolchain ▸ OCX_LAZY_MODE ▸
-  never` resolves to `always`, and `env`/`which` then report it — a launcher
-  baked against that fetches its tool inside a Bazel action. Only the CLI tier
-  outranks a project's own ocx.toml, so `OCX_LAZY_MODE` is *not* the lever. The
-  flag is accepted by exactly seven composing commands (`env`, `exec`, `pull`,
-  `direnv export`, `package env`, `package exec`, `package which`); `package
-  install`/`select` always materialize and reject it, `inspect --closure` never
-  composes. The `bins` tiers pass it nowhere — deferring at run time is their
-  whole point.
-- `ocx --format json package install <pkg>` → `{"<raw>":{identifier
-  (digest-pinned), metadata, path}}`; `package which` →
-  `{"<raw>":{"path":"<dir>","kind":"package"|"shim"}}` (**0.5.8: an object, not
-  a bare string** — a deferred tool has no package root yet, so ocx reports its
-  shim tree and names which of the two it answered with; `kind != "package"` is
-  a fail(), since only a package root has the `content/` the rule symlinks);
-  `package env` → entries as above. Only
-  `identifier` and the `which` path/kind are read — 0.5.5 replaced the
-  recorded-platform `metadata` field with a build receipt, invisibly here.
-- `ocx --format json [package] inspect --closure` →
-  `{"packages":[{identifier, closure:{deps, surface:{interface, private},
-  conflicts}}]}`; each surface is `{binaries:[{name, package}], entrypoints,
-  env, integrations, binaries_complete}`. Only the entry's `identifier` and
-  `closure.surface.interface` (`binaries[].name`, `entrypoints[].name`,
-  `binaries_complete`) are read — the command surface is the **union** of the
-  two arrays, deduped by name. A name may appear in both; which *file* it
-  resolves to is composed-PATH precedence (the `entrypoints/` launcher
-  shadows `bin/`), never array order. `private` is the private-axis projection (which also repeats
-  the public entries) and never becomes a target. `closure` is omitted for an
-  unresolved binding (a candidate list, or one projected off ocx.lock); that,
-  like any other shape drift — including an absent `entrypoints`, which
-  `SurfaceOut` always serializes — is a fail() naming the pin to move in the
-  consumer's terms (upgrade rules_ocx, or `ocx.download(version = …)`), not a
-  mapped sysexit. `binaries_complete = false` means the claim is
-  possibly incomplete → fall back to scanning PATH; it covers `binaries`
-  only, entrypoint claims are always authoritative.
-- `ocx lock --check`: exit 0 current / 65 stale / 78 missing. Offline.
-- Root flags before subcommand: `--format json --project <toml>`.
-- Sysexits: 64 usage · 65 data/stale · 69 unavailable · 74 io · 75 transient
-  (retried) · 77 permission · 78 config error (missing/unsupported lock, a
-  required-but-unsynced managed config, or a refused setting such as a
-  registry host outside `trusted_hosts`) · 79 not found (incl. a required
-  patch companion) · 80 auth · 81 blocked by policy · 82 dirty rc · 83
-  transparency log unavailable · 84 registry without the OCI Referrers API ·
-  85 unsupported signing key backend. 0.5.3 moved
-  a registry timeout or rate-limit from 69 to 75; 69 stays reachable (oci
-  client, project resolve, index), so both hints earn their place. 0.6.0's 83
-  and 85 are raised only inside `maybe_auto_verify`, the gate an operator
-  `[[trust.policy]]` attaches to a *materializing* fetch — of the eight
-  commands these rules run that is the project tier's `pull` and `env` plus
-  `package install` and `package env`, never `lock --check`, `package which`
-  or either `inspect --closure`. 84 is mapped for the contract only: 0.6.0's
-  verify path folds `ReferrersUnsupported` into 79, leaving 84 write-path
-  only, which no repo rule reaches. None of the three is retried — a
-  transparency-log outage is settled for longer than three round-trips and 85
-  is deterministic — and the 83 and 84 hints offer
-  `ocx.policy(allow_unverified = True)` as their last route. 0.6.1/0.6.2
-  moved causes: a guarded registry/Sigstore host that does not resolve, and a
-  TLS certificate refusal, are 69 (never a retried 75); a package layer
-  refused at extraction is 65 (was 1); an extra CA file is 74 unreadable / 65
-  not a certificate, inline PEM 78. Every command resolves config first, so
-  those 65/78 causes reach calls whose override hint names one cause —
-  `CA_FILE_TAIL`/`CONFIG_TAIL` keep them honest. 86 (forge capability, 0.6.1)
-  is publish-only, unmapped like 82.
-- Config precedence: system (`/etc/ocx/config.toml`, literal on every OS —
-  on Windows Rust resolves it drive-relative, so `C:\etc\ocx\config.toml` is
-  a real tier there; the repo rules skip watching it anyway because that
-  spelling is not an absolute Windows path and the drive is not knowable at
-  fetch time — a documented gap, not an absent tier) →
-  user config dir → `$OCX_HOME/config.toml` → managed-config snapshot
-  (`$OCX_HOME/state/managed-config/`) → `OCX_CONFIG` → `--config`.
-- **Sigstore trusted root** — its own six-rung ladder, only partly a config
-  tier: `--sigstore-trusted-root` ▸ `OCX_SIGSTORE_TRUSTED_ROOT` ▸
-  `[trust.sigstore]` in the config.toml tiers ▸
-  `$OCX_HOME/sigstore/trusted-root.json` ▸ the Rekor trust-root cache ▸ a live
-  TUF fetch. `no_config` prunes rung 3 with the rest of the discovered tiers,
-  but not rungs 2 and 4 — which is why the `$OCX_HOME` rung is watched outside
-  the `no_config` gate: with `no_config` plus a `config` label carrying
-  `[[trust.policy]]`, ocx still reads it. The rungs rules_ocx touches are
-  `OCX_SIGSTORE_TRUSTED_ROOT` (translucent: the `sigstore_trusted_root` attr
-  overrides an ambient value) and the convention path
-  (`sigstore_trust_root_path()`, hand-constructed, watch fails open —
-  re-verify on every bump). `isolated_home` relocates `OCX_HOME` and so drops
-  rung 4; resolution then falls through to the Rekor trust-root cache and then
-  a live TUF fetch, and offline it stops at the cache and fails outright, as
-  ocx ships no embedded root.
-- `[patches]` is a **site-config tier only** — never the project ocx.toml.
-  Composed companions are invisible in the `package install` JSON report, and
-  `lock --check` never covers them; `ocx patch freeze` →
-  `patches.snapshot.json` (`OCX_PATCH_SNAPSHOT`) is the only freeze,
-  `ocx patch sync` the only refresh (mutating, offline → 81). 0.5.6 keys
-  companions by **tag** and bumped the snapshot to V2, dropping V1 — a
-  `patch_snapshot` frozen by an older ocx exits 65, which is why that hint
-  names `ocx patch freeze` alongside `ocx lock`. Companion pins moved out of
-  the shared local index into `$OCX_HOME/state/patch-companions/`, still under
-  the `state/` root `isolated_home` relocates.
-- Env handling is **one classified table**, `OCX_ENV_CLASSES`
-  (`ocx/private/repo_utils.bzl`), keyed by variable name — a new ocx variable
-  is one row plus its class, not three places that can disagree. Four
-  classes:
-  - *site* (11, forwarded verbatim): OCX_MIRRORS, OCX_INSECURE_REGISTRIES,
-    OCX_OFFLINE, OCX_FROZEN, OCX_REMOTE, OCX_JOBS, OCX_INDEX,
-    OCX_DEFAULT_REGISTRY, OCX_MANAGED_CONFIG, OCX_PATCHES,
-    OCX_EXTRA_CA_CERTS (0.6.2, extra TLS roots — path or PEM text — for
-    every registry/index/Sigstore/TUF client; unwatched, since a root decides
-    whether a fetch connects, not which bytes it gets). `OCX_MIRRORS` and
-    `OCX_INSECURE_REGISTRIES` are the residual ambient *transport*-weakening
-    path the policy tier does not close — a CI image exporting both routes
-    every fetch at a plain-HTTP host of its choosing; OCX_EXTRA_CA_CERTS is
-    the TLS-interception sibling. Digest pinning (`pins`
-    or an `@sha256:` reference) is the mitigation; a system
-    `/etc/ocx/config.toml` locking the host shut is the other, and
-    `no_config = True` prunes that one. `OCX_SIGSTORE_TRUSTED_ROOT`
-    (*translucent*, below) is the third residual and the only one that weakens
-    *trust* rather than transport: with no `sigstore_trusted_root` attr set it
-    replaces the anchor ocx's auto-verify hook checks against, so
-    `allow_unverified = False` is not by itself a claim about *whose*
-    signature verified. Setting the attr closes it.
-  - *translucent* (4, ambient unless an attr overrides): OCX_CONFIG
-    (`config`), OCX_PATCH_SNAPSHOT (`patch_snapshot`),
-    OCX_SIGSTORE_TRUSTED_ROOT (`sigstore_trusted_root`), OCX_NO_CONFIG
-    (`no_config`).
-  - *explicit* (2, **never** read from the environment, always written from
-    the resolved `ocx.policy()`): OCX_NO_VERIFY, OCX_ALLOW_YANKED.
-  - *pinned* (7, a fixed value on every invocation): OCX_PROJECT "",
-    OCX_GLOBAL "0", OCX_QUIET "0", OCX_NO_PROJECT "1",
-    OCX_NO_CONFIG_REFRESH "1", OCX_NO_CONSENT "1", OCX_TOOLCHAIN_DIR "".
-    A lazy launcher re-exports all of them but OCX_QUIET. OCX_TOOLCHAIN_DIR
-    is empty (ocx's "absent"), not a repository path: ocx exits 78 on *every*
-    command for a root outside `$HOME`/`$OCX_HOME`, and macOS's output base
-    is. The pull-on-a-copy above is what keeps the render out of the
-    checkout; a config.toml `toolchain_dir` still outranks the variable.
-  Env passthrough (getenv-declared, all 15) is exactly site ∪ translucent.
-  `OCX_ALLOW_YANKED` left that set **in v0.4.0** — ocx 0.6.0 still reads
-  it, but rules_ocx no longer forwards an ambient value and instead always
-  writes it (**breaking**: it no longer works as an ambient escape hatch,
-  write `ocx.policy(allow_yanked = True)`) — and `OCX_SIGSTORE_TRUSTED_ROOT`
-  joined it. OCX_HOME is resolved, not forwarded.
-  Never forwarded and needing no neutralization: OCX_LAZY_MODE /
-  OCX_LAZY_REPORT (outranked by the `--lazy-mode never` above), OCX_ENV
-  (ocx strips an inherited one on every compose; its decoder refuses `OCX_*`
-  keys outright), OCX_CEILING_PATH (its only reader is the project CWD
-  walk, which `OCX_NO_PROJECT=1` closes), OCX_TOOLCHAIN_PINNED (outranked by
-  `--pinned`) and OCX_TOOLCHAIN_ACTIVATE (read only by shell activation —
-  `self activate`/`setup`, `shell state`, the prompt hook).
+- The only ocx argv rules_ocx builds is `ocx --format json vendor …` and
+  `ocx --format json package vendor …` (the extension adds `--manifest-only`,
+  which writes the manifest and no files, and `--remote` for a `tag`
+  declaration), plus, only as the baked arguments of
+  the update targets (`bazel run @<name>//:update`), the two forms of the
+  `update` command: `ocx --project <toml> update --no-pull …` and
+  `ocx --index <dir> index update <identifier>`
+  (`scripts/check_ocx_interface.py` admits them only in `update_repo.bzl` and its test, fails
+  on any other argv, and on any ocx-home path segment). Root flags precede the
+  subcommand: `--format json --frozen --project <toml> --index … --blob-dir …`
+  (`--frozen` only for kind `index`). The one other call is `ocx version`, which
+  the local-binary check (`ocx/private/download.bzl`) runs on the
+  `OCX_INSTALL_BINARY` build.
+- `manifest.json` (`schema_version` 1: the `ocx inspect` report for the
+  selection plus a `vendor` object, which `--manifest-only` omits) is read by
+  `ocx/private/vendor_manifest.bzl`. The keys it reads: `platform`;
+  `packages[].{identifier, pinned_identifier, digest}`;
+  `packages[].resolution.chain[].{digest, role}` (the `image_index` role gives
+  the index digest); `packages[].closure.surface.interface.{binaries[].name,
+  entrypoints[].name}`; and
+  `vendor.{link_modes.{symlink, hardlink}, packages[].{identifier,
+  pinned_identifier, digest, package_dir, content_dir, entrypoints_dir?,
+  symlinks[].{path, link_target}, hardlinks[].files}, launchers[].{name,
+  launcher_path, record_path}}`. It treats the manifest as untrusted. Every path
+  field is a non-empty relative path of label-safe ASCII with no empty, `.` or
+  `..` segment (on Windows also no device name and no trailing dot or space),
+  and the checks differ by field: `content_dir` and `entrypoints_dir` lie under
+  their `package_dir`; a symlink `path` and every hard-linked file lie under
+  their package's `content_dir`; `package_dir`, `launcher_path` and
+  `record_path` have no directory to lie under, but `record_path` is in the same
+  directory as its `launcher_path`. A link target is relative, is resolved
+  lexically and through the other declared links (at most 40 expansions), and
+  may not climb out of `content_dir`. Exact duplicate symlink paths, a symlink
+  that is also a hard-linked file and a symlink below another symlink are
+  refused (paths that differ only by case are legitimate package content, e.g.
+  terminfo); a hard-link group needs at least two paths. Launcher names are one
+  safe segment and unique, and so are tag names. A manifest whose platform
+  differs from the requested one, or a Windows set that lists links, fails.
+- Sysexits: ocx names the caller's next action with the code and the cause
+  with the `error.detail` slug. `SYSEXIT_HINTS` (`ocx/private/repo_utils.bzl`)
+  maps each code a repository rule can reach to a `fail()` naming the
+  user-fixable action:
+  - 64 usage: an identifier or platform that does not parse, a group or
+    binding ocx.toml does not hold, a Sigstore `rekor_url` ocx refuses
+    (`invalid_endpoint_url`), a flag ocx names as removed (`removed_spelling`:
+    an ocx newer than this rules_ocx knows, so move the ocx pin or rules_ocx).
+  - 65 data: `lock_stale`, a yanked release, a digest mismatch, a layer or
+    link ocx refuses to vendor, a signature or certificate chain that does not
+    verify (`signature_invalid`, `cert_chain_invalid`: report it to the
+    publisher or do not use the package, never `allow_unverified`), an extra
+    CA file with no certificate.
+  - 69 unavailable: a TLS certificate refusal, a registry or index error that
+    is not transient, a transparency log that refuses to serve its public key
+    (a refused certificate or a 4xx answer).
+  - 74 io: a local read or write, or a file the configuration names.
+  - 75 transient: a host that does not resolve, a dropped connection, 408 / 429
+    / 502 / 503 / 504, an incomplete download, a transparency log that does
+    not answer. The only retryable code
+    (`error.retryable` is true for kind `temp_fail` alone); retried twice.
+  - 77 permission: an OS refusal; a certificate identity, issuer or index
+    publisher mismatch (`identity_mismatch`, `issuer_mismatch`,
+    `publisher_mismatch`: correct the identity or issuer the policy expects, or
+    do not use the package). A registry 403 and a proxy 407 are 80.
+  - 78 config: `lock_missing`, `no_host_platform_manifest`, an unsynced
+    required managed config, a trust root or policy ocx cannot load, a private
+    registry address, an invalid or retired `OCX_*` / `RUST_LOG` / `OCX_LOG_*`
+    value (`invalid_env`, `retired_env`: ocx names the variable and exits
+    before any command), a registry user variable without its token.
+  - 79 not found: a missing reference, a tag with no build for the platform, a
+    named file, no signatures found (also a registry without the OCI Referrers
+    API: verification reads it as unsigned).
+  - 80 auth: a registry 401 / 403, a proxy 407, a credential helper failure.
+  - 81 blocked by policy: offline, frozen, an expired index catalog,
+    `publishers_required`, `document_signature_required` (a config document or
+    patch rule set without a signature a policy allows: sign it or add a
+    policy; `allow_unverified` does not apply to a document), `no_verify_refused`
+    (`allow_unverified` against a system config that requires signatures).
+  - 82 unsupported, retrying never helps: `unsupported_key_backend`,
+    `config_requires_newer_ocx`, `publishers_unrecognized`,
+    `index_publishers_unrecognized`, `patch_rule_unsupported`.
+    `referrers_unsupported` is absent: only the write path raises it.
+  - `ocx.policy(allow_unverified = True)` is offered only in the clause that
+    names the cause it answers, after that cause's fix: a transparency log that
+    refuses to serve its key (69) and a package with no signature (79). An OS refusal or a
+    signer mismatch (77), a missing reference, tag or platform (79) and the
+    other causes of 69 carry none: a safer action exists, or it would not help.
+    It skips verification for every package of the build, and a system config
+    that requires signatures refuses it (81). A signature that does not verify
+    (65) and a document (81) never get it.
+- Config precedence, lowest first: the system file (`/etc/ocx/config.toml` on
+  Linux and macOS; `%ProgramFiles%\ocx\config.toml` on Windows, `C:\Program
+  Files` when `ProgramFiles` is unset, empty or POSIX-absolute; a symlink
+  there is exit 78) → the user config dir (`<dir>/ocx/config.toml`) →
+  `$OCX_HOME/config.toml` → the managed-config snapshot → the `OCX_CONFIG`
+  path list → `--config` (rules_ocx passes none). The scratch `OCX_HOME` holds
+  neither of its two files, so those tiers are empty in a fetch run; the tag's
+  `config` label sets `OCX_CONFIG`. `no_config` (`OCX_NO_CONFIG=1`) drops the
+  user, home and managed tiers, loads the system file and keeps only the
+  sections it locks (`[registry]`, `[registries]`, `[mirrors]`, `[patches]`,
+  `[[trust.policy]]`, `[sigstore."<host>"]`, `[records]`, `[telemetry]`,
+  `[facts]`, a locked extra CA pair). An explicit `OCX_CONFIG` entry
+  loads under `no_config` too, so rules_ocx blanks the ambient value and sets the
+  `config` attr instead. The repository rules watch the system file and, unless
+  `no_config`, the user file (`ambient_config_paths()`); the update targets are
+  not watched.
+- Env handling is one classified table, `OCX_ENV_CLASSES`
+  (`ocx/private/repo_utils.bzl`), 18 rows in four classes:
+  - *site* (10, forwarded verbatim by repository rules): `OCX_MIRRORS`,
+    `OCX_INSECURE_REGISTRIES`, `OCX_OFFLINE`, `OCX_FROZEN`, `OCX_REMOTE`,
+    `OCX_JOBS`, `OCX_INDEX`, `OCX_DEFAULT_REGISTRY`, `OCX_MANAGED_CONFIG`,
+    `OCX_EXTRA_CA_CERTS`.
+  - *translucent* (2, ambient unless a tag attr overrides): `OCX_CONFIG` (attr
+    `config`; an ambient value is a path list, `:` on Unix and `;` on Windows,
+    split without quote handling, each entry absolute and watched; the attr's
+    path is refused when it holds the separator, which ocx would read as two
+    files) and `OCX_NO_CONFIG` (attr `no_config`).
+  - *explicit* (2, never read from the environment, always written from the
+    resolved `ocx.policy()`): `OCX_NO_VERIFY`, `OCX_ALLOW_YANKED`.
+  - *pinned* (4, a fixed value on every call): `OCX_PROJECT` (empty),
+    `OCX_QUIET` `0`, `OCX_NO_PROJECT` `1`, `OCX_NO_CONFIG_REFRESH` `1`. The
+    update targets add `OCX_NO_CONSENT` `1`.
+
+  The getenv-declared passthrough is site ∪ translucent: 12 variables.
+  `OCX_HOME` is resolved to a scratch directory, never forwarded. The extension
+  reads no variable of the table (invariant 3): its `ocx vendor --manifest-only`
+  run takes the pinned and explicit rows and the tag's attrs, and inherits the
+  rest of the process environment through `module_ctx.execute`. That is the
+  design: routing configuration (mirrors, registries, index) and credentials
+  must reach it, and any difference
+  they cause in the tool list is caught by the set repository's cross-check.
+  `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and `OCX_EXTRA_CA_CERTS` can weaken
+  transport; so can the variables the table does not list, which ocx inherits
+  from the Bazel process: the proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`, lower-case spellings too) change routing, and on
+  Linux `SSL_CERT_FILE` / `SSL_CERT_DIR` change the host trust store. Bazel does
+  not know them, so a change does not refetch. Digest-pinned references and a
+  locked system config are the mitigation.
+- **Sigstore trusted root.** The verification attached to `vendor` (and
+  `install`, `pull`) takes its root from a `[sigstore."<host>"]` table of the
+  config tiers, then the convention file `$OCX_HOME/sigstore/trusted-root.json`
+  (never present: the scratch home), the trust-root cache, TUF. The one
+  environment variable naming a root, `OCX_SIGSTORE_TRUSTED_ROOT`, is
+  read by `ocx package verify` and `ocx package sbom` alone, which no rule runs,
+  so rules_ocx has no attr or row for it. A build pins a root in the `config`
+  file (`trusted_root_json`, or a `trusted_root` path that resolves against that
+  file's directory: `config` reaches ocx by path, not as a copy, and only the
+  config file is watched). Any file a watched config file points at is
+  unwatched whichever tier names it: a `trusted_root`, the path form of
+  `extra_ca_certs` and the `key` file of a `[[trust.policy]]` signer; the inline
+  forms `trusted_root_json`, `extra_ca_certs_pem` and `key_pem` keep the content
+  in the watched file. An ambient `OCX_CONFIG` or user config can supply a
+  table too; `no_config = True` with a `config` that carries it closes that.
+  A table the system config locks wins over `config`.
 
 ## Workflow
 
 - `task verify` — lint + workflow lint + basic-tier tests + examples + site build. Run after any change.
   CI (`verify-basic` per PR, `verify-deep` nightly) runs the `ci:*` tasks of `taskfile.yml`; deep covers
-  the Bazel-version matrix, examples, BCR parity, pin completeness and offline determinism.
+  the Bazel 9.x test run (plus a rolling run that never blocks), examples, BCR parity, the Windows
+  runfiles and update-target rows and offline determinism.
 - `bazel test //...` — unit tests (no network) + docs freshness.
 - Examples under `examples/*` are the integration tests (live ocx.sh
   registry — dogfooding); each is its own module with `local_path_override`.
-  No example or e2e module sets `config`, `no_config`, `patch_snapshot`,
-  `sigstore_trusted_root` or `isolated_home` — that tier has unit coverage
-  only. `examples/package` does declare `ocx.policy()` at its defaults, so the
-  tag's acceptance is covered end to end; its weakening effects are not.
+  No example or e2e module sets `config` or `no_config` — that tier has unit
+  coverage only. `examples/package` does declare `ocx.policy()` at its
+  defaults, so the tag's acceptance is covered end to end; its weakening effects are not.
 - `task site:lighthouse` — Lighthouse 100x4 + budgets (`site/lighthouse.budgets.mjs`) over every built
   site page, mobile; `task site:test` is its offline unit test. CI runs both on site PRs.
 - `bazel run //docs:update` regenerates stardoc output; CI diff_tests it.
@@ -289,12 +336,14 @@ in-tree draft ocx-sh/ocx#12.
 
 ## Dogfooding
 
-The dev toolchain comes from the committed `ocx.toml`/`ocx.lock`
-(bazelisk, actionlint, buildifier, git-cliff, task, hawkeye, lychee, shellcheck, grouped by CI role:
-`ocx exec -g lint -- <tool>`; the lint group is also what `@dev_tools` exposes to Bazel).
+The dev toolchain comes from the committed `ocx.toml`/`ocx.lock` (task in the default group; groups
+`lint`, `test`, `build`, `release` and `docs` by CI role, e.g. `ocx exec -g lint -- <tool>`: buildifier,
+actionlint, shellcheck, hawkeye, lychee, prek, gitleaks, grim and uv in `lint`; bazelisk in `test` and
+`build`; git-cliff in `release`; node and pnpm in `docs`). The lint group is also what `@dev_tools`
+exposes to Bazel.
 ocx's prompt hook activates it: `ocx self setup --hook` once, then
 `ocx shell allow` in this checkout (the hook stays inert until the project
-has a consent stamp); `ocx exec -- <cmd>` for a one-off. buildifier comes from ocx
+has a consent stamp); `ocx exec [-g <group>] -- <cmd>` for a one-off. buildifier comes from ocx
 (`task buildifier:check` / `buildifier:fix`); there is no `buildifier_prebuilt` dev dependency.
 
 ## Spec / plan / ADR conventions
@@ -321,8 +370,15 @@ has a consent stamp); `ocx exec -- <cmd>` for a one-off. buildifier comes from o
 - **This file is the single source of truth for agent context. Edit only
   AGENTS.md** — `CLAUDE.md` is a one-line `@AGENTS.md` import shim and must
   stay that way.
-- `.claude/rules/` holds focused procedure docs (Starlark style, release,
-  dist snapshot). Claude Code auto-loads them; other harnesses read them
-  before touching those areas.
+- The repo-owned rules (Starlark style, release, dist snapshot, mirror auth)
+  and the `update-dist` skill live in `agent-config/`, declared in
+  `grimoire.toml`; the bundles there add the rest. `grim install` (`task
+  setup`) renders them into `.claude/rules/` and `.claude/skills/` for Claude
+  Code, `.opencode/rules/` and `.opencode/skills/` for opencode (`opencode.json`
+  loads the rules) and `.agents/skills/` for codex. The rendered files are
+  committed and marked generated: change `agent-config/` or `grimoire.toml`,
+  run `task setup`, commit the output; `task grim:check` fails on drift. Claude
+  Code and opencode load the rules; other harnesses read them before touching
+  those areas.
 - Use non-interactive shell flags (`cp -f`, `rm -f`, `apt-get -y`, …) —
   interactive prompts hang agents.
