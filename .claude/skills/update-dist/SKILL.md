@@ -1,6 +1,6 @@
 ---
 name: update-dist
-description: Update rules_ocx to a newer ocx CLI release — refresh the dist/dist.json snapshot, bump DEFAULT_OCX_VERSION and the CI setup-ocx pins in lockstep, then prove the pinned binary really downloads, extracts and runs. Use when asked to update or bump ocx, pin a new ocx version, refresh the dist snapshot, adopt a just-published ocx release, or when a release changes archive format (e.g. tar.xz to tar.gz).
+description: Update rules_ocx to a newer ocx CLI release — refresh the dist/dist.json snapshot, bump DEFAULT_OCX_VERSION and the CI setup-ocx pins in lockstep, then prove the pinned binary really downloads, extracts and runs. Use when asked to update or bump ocx, pin a new ocx version, refresh the dist snapshot, adopt a just-published ocx release, or when a release changes archive format.
 ---
 
 # Update the pinned ocx release
@@ -8,7 +8,9 @@ description: Update rules_ocx to a newer ocx CLI release — refresh the dist/di
 Three things move together or the build breaks: the vendored snapshot
 (`dist/dist.json`), the pin (`DEFAULT_OCX_VERSION`), and the `setup-ocx`
 version in `.github/workflows/*.yml`. `scripts/bump_ocx.py` moves all three
-and refuses to write a pin the snapshot cannot support.
+and refuses to write a pin the snapshot cannot support. A fourth thing is
+checked by hand, in step 3: `ocx vendor` is experimental in ocx 0.7.x, so
+every bump re-verifies the manifest reader.
 
 ## Procedure
 
@@ -16,7 +18,7 @@ and refuses to write a pin the snapshot cannot support.
 
    ```sh
    python3 scripts/bump_ocx.py                  # newest stable
-   python3 scripts/bump_ocx.py --version 0.5.2  # a version you chose
+   python3 scripts/bump_ocx.py --version 0.7.1  # a version you chose
    python3 scripts/bump_ocx.py --snapshot-only  # refresh only; pin stays put
    python3 scripts/bump_ocx.py --check          # offline; validate what is committed
    ```
@@ -49,6 +51,7 @@ override flag** — the fix is upstream, or a deliberate reviewed commit.
 | a new column on every row | A new field changes what an already-committed row means. |
 | a row is not channel `stable` / sha256 not 64 lowercase hex / url not on the ocx release host / `tag` or `filename` is not a single path segment / an archive extension `archive_type()` does not map | Per-row validation. It covers the pinned version **and every row a refresh adds** — the whole manifest is written, and `ocx.download(version = …)` lets a consumer select any row in it. `--check` re-runs it on every PR via `task lint`. |
 | fewer than 8 targets | The coarse floor: the release may still be publishing; retry. More than 8 is fine — upstream adding a target is a normal release. |
+| `--version` below `MIN_OCX_VERSION` | The floor refuses that version before any download. A refresh drops every row below it, so `dist/dist.json` lists releases at or above the floor only. Until a release at or above the floor exists the table is empty and the pin is below the floor; `--check` accepts exactly that pair. |
 | the bump drops a target the current pin covers | Measured against the target set in the *committed* snapshot, so upstream cannot shrink what it is judged against. A rename lands here: the host that lost its row would hit `select_release()`'s `fail()` in `ocx/private/manifest.bzl`. Check the releases page before pinning. |
 
 `--version` is the only bypass, and it bypasses exactly two things: the
@@ -69,18 +72,18 @@ opens:
    refuses `…/releases/download%2fv1/x.tar.gz`, whose decoded path passes the
    regex.
 
-It is built as an allowlist because the blocklist alternative has been defeated
-twice — `startswith()` alone by dot segments (`github.com` normalises them
-server-side, serving *another repository's* release asset), then `startswith`
-plus the `..` refusal by four payload classes at once: a literal backslash, a
+It is built as an allowlist because a blocklist loses: `startswith()` alone
+admits dot segments (`github.com` normalises them server-side, serving
+*another repository's* release asset), and `startswith` plus the `..` refusal
+still admits four payload classes at once: a literal backslash, a
 `%5c`-encoded one, an extra path segment and a `%2f` separator. Enumerating
 separators is an open set.
 
 `tag` and `filename` are validated against that same charset, sharing one
 constant with the url pattern because they *are* its two path segments — and
 `OCX_INSTALL_MIRROR_URL` rebuilds the download as `<mirror>/<tag>/<filename>`,
-where an unvalidated `tag` of `../../../..` escaped the mirror's path root. The host is `p.netloc` compared exactly,
-never `.hostname`. CR, LF, tab, NUL, a query string or a fragment are refused
+where an unvalidated `tag` of `../../../..` escapes the mirror's path root.
+The host is `p.netloc` compared exactly, never `.hostname`. CR, LF, tab, NUL, a query string or a fragment are refused
 outright. All of it matters because `artifact_url()` hands the url to
 `download_and_extract` verbatim, with the sha256 from the same attacker-authored
 row.
@@ -89,19 +92,45 @@ row.
 
 2. **Act on an archive-format NOTE.** If the script reports the archive
    format changed, `archive_type()` in `ocx/private/manifest.bzl` must map
-   the new extension — it falls back to `tar.xz`, so an unmapped format
-   fails at extraction, not at download. Update its docstring to name the
-   real cutover version too.
+   the new extension — it fails on an unknown one. Update its docstring too.
 
-3. **Verify.** `task verify` is the gate (lint + unit tests + examples).
-   `task lint` now runs `task dist:check`, so the lockstep invariant is
+3. **Re-verify the manifest reader.** `ocx vendor` and `ocx package vendor`
+   (like export and import) carry the stability level "experimental" in ocx
+   0.7.x: any 0.7.x release may change them, and the manifest has no
+   compatibility baseline beyond its `schema_version`. The only ocx document
+   rules_ocx parses is that manifest, so on every ocx bump:
+
+   - Regenerate `ocx/tests/testdata/vendor_manifest_example.json` from
+     `crates/ocx_package/src/vendor/example.json` of the ocx repository at the
+     release being pinned, and put the same bytes into the `EXAMPLE` string of
+     `ocx/tests/testdata/vendor_manifest_example.bzl`.
+     `//ocx/tests:vendor_manifest_example_parity_test` fails when the two differ.
+   - Re-check every key `ocx/private/vendor_manifest.bzl` requires against that
+     example and the ocx release's own output: `schema_version` (1), `platform`,
+     `packages[].{identifier, pinned_identifier, digest}`,
+     `packages[].resolution.chain[].{digest, role}` (roles `image_index`,
+     `manifest`, `config`),
+     `packages[].closure.surface.interface.{binaries[].name, entrypoints[].name}`,
+     `vendor.link_modes.{symlink, hardlink}`,
+     `vendor.packages[].{identifier, pinned_identifier, digest, package_dir,
+     content_dir, entrypoints_dir, symlinks[].{path, link_target},
+     hardlinks[].files}` and `vendor.launchers[].{name, launcher_path,
+     record_path}`. A renamed, moved or newly required key is a reader change,
+     not a bump.
+   - Run the e2e rig, which needs Docker:
+     `ocx exec -g default,test,lint -- task rig:up rig:seed rig:test`, then
+     `task rig:down`. It builds against a real registry and runs the trees
+     under remote execution on Buildbarn and NativeLink.
+
+4. **Verify.** `task verify` is the gate (lint + unit tests + examples).
+   `task lint` runs `task dist:check`, so the lockstep invariant is
    checked here and on every PR.
 
-4. **Prove the binary actually works** — step 3 can pass on a cached
+5. **Prove the binary actually works** — step 4 can pass on a cached
    download. Force a real fetch:
 
    ```sh
-   ocx exec -- bazelisk --output_base=/tmp/ocx-fresh \
+   ocx exec -g test -- bazelisk --output_base=/tmp/ocx-fresh \
      test //ocx/tests:ocx_tool_test --repository_cache=/tmp/ocx-emptycache \
      --test_output=all
    ```
@@ -110,7 +139,7 @@ row.
    `--output_base` alone is not enough — Bazel's repository cache is shared
    across output bases, so pass an empty `--repository_cache` as well.
 
-5. **Commit** per repo convention: Conventional Commits, never push, never
+6. **Commit** per repo convention: Conventional Commits, never push, never
    commit to `main` (`git switch -c chore/bump-ocx-<version>` first).
    Subject: `chore(dist): bump ocx CLI to <version>`.
 
@@ -148,30 +177,29 @@ locally.
 - CI's `setup-ocx` pins are the dogfooding CLI, separate from `@ocx_tool`.
   They are bumped so CI runs the version the rules ship; leaving them stale
   means CI never exercises it.
-- The ocx CLI is version-unstable. If `task verify` fails after a bump, the
-  CLI's `--format json` surface likely changed — check the `install`,
-  `which`, `env` and `inspect --closure` shapes and the sysexit codes against
-  AGENTS.md's "Two-tier ocx CLI contract" before adapting the Starlark.
-- Four couplings to ocx fail *open*, so no test in this repo catches a drift —
+- The ocx CLI is version-unstable, and `ocx vendor` is experimental in
+  ocx 0.7.x. If `task verify` or the rig fails after a bump, the manifest
+  likely changed — check its `schema_version`, the keys of step 3 and the
+  sysexit table against AGENTS.md's "ocx CLI contract" before adapting the
+  Starlark.
+- Three couplings to ocx fail *open*, so no test in this repo catches a drift —
   the unit tests pin what rules_ocx emits, not what ocx actually does.
-  Re-verify both by hand on every bump:
-  - Every path `ambient_config_paths()` hard-codes and watches:
-    `/etc/ocx/config.toml`, the platform user-config dir (`XDG_CONFIG_HOME`
-    or `~/.config`, `~/Library/Application Support` on macOS, `%APPDATA%` on
-    Windows), and `$OCX_HOME/{config.toml, state/managed-config/snapshot.json,
-    state/managed-config/config.toml}`. ocx reports none of them through a
-    read-only command, so if a release relocates one the watch covers nothing
-    and nothing errors — a site config edit stops refetching.
-  - `sigstore_trust_root_path()` in `ocx/private/repo_utils.bzl`, which
-    hard-codes ocx's rung-4 trusted-root convention
-    `$OCX_HOME/sigstore/trusted-root.json`. Same failure mode: relocate the
-    directory upstream and the watch covers nothing, so editing or dropping in
-    a trusted root stops refetching the repos that verified against it.
+  Re-verify them by hand on every bump:
+  - Every config path `ambient_config_paths()` hard-codes and watches: the
+    system file (`/etc/ocx/config.toml` on Linux and macOS,
+    `%ProgramFiles%\ocx\config.toml` on Windows with the `C:\Program Files`
+    fallback; ocx loads it under `no_config` too) and the platform user-config
+    dir (`XDG_CONFIG_HOME` or `~/.config`, `~/Library/Application Support` on
+    macOS, `%APPDATA%` on Windows). ocx reports neither through a read-only
+    command, so if a release relocates one the watch covers nothing and
+    nothing errors — a site config edit stops refetching. Compare against
+    `Config::system_path` and `Config::user_path` in the ocx repository's
+    `crates/ocx_config/src/loader.rs`.
   - The self-verifying manifest convention `manifest_sha256()` parses —
     `dist/<sha256>.json`, a 64-lowercase-hex name published alongside
     `dist.json`. It mirrors www-setup's `dist_pin_digest` (`src/install.sh`);
     if the installers change the name shape, the manifest silently downloads
-    unverified, exactly as an unrecognized name does today.
+    unverified, exactly as an unrecognized name does.
   - `_TRUTHY` in `ocx/private/repo_utils.bzl`, which re-implements ocx's
     `BooleanString` set. A spelling ocx starts accepting that this list omits
     is silently read as false.

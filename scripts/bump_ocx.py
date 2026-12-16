@@ -15,6 +15,13 @@ and a bump must not drop any target the outgoing pin already covers.
 --check (= `task dist:check`) runs that offline over the committed
 file; a refresh additionally requires that the incoming manifest only *adds*
 rows to the committed one.
+
+The file lists only releases at or above MIN_OCX_VERSION (versions.bzl): the
+floor refuses any lower version before a download, so such a row is dead data,
+and the upstream manifest lists older releases forever. A refresh drops them.
+While no release at or above the floor exists, the table is empty and
+DEFAULT_OCX_VERSION is below the floor: --check accepts exactly that pair and
+nothing in between. The first release with `ocx vendor` ends it.
 """
 
 import argparse
@@ -28,7 +35,7 @@ from urllib.parse import unquote, urlsplit
 DIST_URL = "https://setup.ocx.sh/dist.json"
 EXPECTED_TARGETS = 8
 # Keep in sync with archive_type() in ocx/private/manifest.bzl.
-KNOWN_EXTS = (".zip", ".tar.gz", ".tar.xz")
+KNOWN_EXTS = (".zip", ".tar.gz")
 # artifact_url() in manifest.bzl returns row["url"] verbatim, so these two are
 # the only thing standing between a fabricated row and an attacker-chosen host.
 # Mirrors are unaffected: OCX_INSTALL_MIRROR_URL rewrites at download time.
@@ -53,6 +60,7 @@ VERSIONS = REPO / "ocx" / "private" / "versions.bzl"
 WORKFLOWS = REPO / ".github" / "workflows"
 
 PIN_RE = re.compile(r'(DEFAULT_OCX_VERSION = ")([^"]+)(")')
+MIN_RE = re.compile(r'MIN_OCX_VERSION = "([^"]+)"')
 
 
 def die(msg):
@@ -70,26 +78,25 @@ def on_release_host(u):
     """True only for a URL that really resolves to the ocx release host.
 
     The path is checked against an *allowlist* of the shape a release asset
-    has, because the blocklist that preceded it was defeated twice — the
-    second time by four payload classes at once.
+    has, because a blocklist of separators is an open set: each payload below
+    passes startswith(ARTIFACT_PREFIX) alone, a ".."-segment refusal alone, or
+    both.
 
-    Generation 1, startswith(ARTIFACT_PREFIX) alone, fell to a dot segment:
-    GitHub normalises "/../" server-side, so ".../releases/download/../../../
-    ../attacker/evil/releases/download/v1/ocx.tar.gz" matches the prefix and
-    still serves *another repository's* release asset. Generation 2 added a
-    ".."-segment refusal, and fell to all four of: a literal backslash
+    A dot segment: GitHub normalises "/../" server-side, so ".../releases/
+    download/../../../../attacker/evil/releases/download/v1/ocx.tar.gz"
+    matches the prefix and still serves *another repository's* release asset.
+    Past a ".."-segment refusal it still passes with a literal backslash
     ("download/..\\..\\..\\..\\attacker\\evil\\..." is one path segment to
     urlsplit and four traversals to github.com, which normalises "\\" to
-    "/"), the same thing spelled %5c, an extra path segment, and a %2f
-    separator. Both generations were verified live — the crafted url 302s to
-    the other repository's asset, byte-identical to fetching it directly. The
-    url and the sha256 sit in the same attacker-authored row, so every one of
-    those reaches attacker-chosen bytes under a matching hash.
+    "/"), the same thing spelled %5c, an extra path segment, or a %2f
+    separator. Each was verified live: the crafted url 302s to the other
+    repository's asset, byte-identical to fetching it directly. The url and
+    the sha256 sit in the same attacker-authored row, so every one of those
+    reaches attacker-chosen bytes under a matching hash.
 
-    Four at once is the argument: a blocklist of separators is an open set,
-    and the next entry is always already out there. ARTIFACT_PATH_RE instead
-    names what a valid url looks like — <tag>/<filename>, no separator in the
-    charset — and everything else is refused by construction.
+    ARTIFACT_PATH_RE instead names what a valid url looks like —
+    <tag>/<filename>, no separator in the charset — and everything else is
+    refused by construction.
 
     The two checks either side of it are not redundant with it; each is the
     only one refusing a case the others pass. startswith() runs on the *raw*
@@ -126,13 +133,13 @@ def on_release_host(u):
 def version_key(v):
     """Parses "x.y.z" into an integer tuple for comparison; die()s on anything
     that is not ASCII dotted-decimal instead of raising. isdigit() is not the
-    check: it accepts superscripts ("0.5.²" -> raw ValueError) and
-    isdecimal() alone accepts Arabic-Indic digits ("٥.٥.٢"
-    parses silently to (5, 5, 2)). A non-string reaches here from
+    check: it accepts superscripts ("0.7.²" -> raw ValueError) and
+    isdecimal() alone accepts Arabic-Indic digits ("٧.٧.٢"
+    parses silently to (7, 7, 2)). A non-string reaches here from
     manifest["latest"]["version"].
     """
     if not isinstance(v, str) or not all(p.isascii() and p.isdecimal() for p in v.split(".")):
-        die(f"{v!r} is not a dotted-numeric version (e.g. '0.5.2')")
+        die(f"{v!r} is not a dotted-numeric version (e.g. '0.7.2')")
     return tuple(int(p) for p in v.split("."))
 
 
@@ -141,6 +148,56 @@ def current_pin():
     if not m:
         die(f"DEFAULT_OCX_VERSION not found in {VERSIONS}")
     return m.group(2)
+
+
+def floor():
+    """MIN_OCX_VERSION as a version tuple; (0,) when versions.bzl declares none."""
+    m = MIN_RE.search(VERSIONS.read_text())
+    return version_key(m.group(1)) if m else (0,)
+
+
+def supported(manifest):
+    """The manifest without releases below the floor (the same object when none go).
+
+    The upstream manifest lists older releases forever; a refresh must not
+    admit them, so both sides of the additions-only comparison go through this.
+    `latest` is cleared when it names a version below the floor.
+    """
+    fl = floor()
+    rows = manifest.get("releases")
+    if not isinstance(rows, list):
+        return manifest
+    kept = [r for r in rows if not isinstance(r, dict) or version_key(r.get("version")) >= fl]
+    if len(kept) == len(rows):
+        return manifest
+    out = dict(manifest, releases=kept)
+    latest = manifest.get("latest")
+    if isinstance(latest, dict) and version_key(latest.get("version")) < fl:
+        out["latest"] = None
+    return out
+
+
+def render(manifest):
+    """Serialises a manifest in the layout of the upstream file: one row per line."""
+
+    def compact(v):
+        return json.dumps(v, separators=(",", ":"))
+
+    lines = [
+        "{",
+        f'  "schema": {compact(manifest.get("schema"))},',
+        f'  "latest": {compact(manifest.get("latest"))},',
+        f'  "latest_next": {compact(manifest.get("latest_next"))},',
+    ]
+    rows = manifest["releases"]
+    if not rows:
+        lines.append('  "releases": []')
+    else:
+        lines.append('  "releases": [')
+        lines.extend(f"    {compact(r)}{',' if i < len(rows) - 1 else ''}" for i, r in enumerate(rows))
+        lines.append("  ]")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
 
 
 def fetch_snapshot():
@@ -213,10 +270,11 @@ def check_row(r, where):
             f"ARTIFACT_HOST/ARTIFACT_PATH in this script deliberately."
         )
     # artifact_url() composes the mirror url as <mirror>/<tag>/<filename>, so
-    # these two are path segments in their own right. Neither was checked: tag
-    # only ever reached die() interpolation, filename only ext_of(), which is
-    # an endswith. OCX_INSTALL_MIRROR_URL fixes the scheme and authority, but a
-    # dot segment here still walks the path below them.
+    # these two are path segments in their own right, and neither is covered by
+    # the url check (tag is otherwise only interpolated into die() text,
+    # filename only reaches ext_of(), an endswith). OCX_INSTALL_MIRROR_URL
+    # fixes the scheme and authority, but a dot segment here still walks the
+    # path below them.
     for field in ("tag", "filename"):
         value = r.get(field)
         # `.` and `..` are inside SEGMENT's charset, so the fullmatch alone
@@ -240,8 +298,7 @@ def check_row(r, where):
         die(
             f"{where}: filename {filename!r} has no extension known to archive_type() "
             f"in ocx/private/manifest.bzl (known: {', '.join(KNOWN_EXTS)}). Teach "
-            f"archive_type() the new format first — it silently falls back to tar.xz, "
-            f"which would fail at extraction."
+            f"archive_type() the new format first — it fails on an unknown one."
         )
 
 
@@ -483,8 +540,25 @@ def main():
         # is still a url+sha256 pair ocx.download(version = ...) can select, and
         # dist/dist.json is linguist-generated, so no reviewer sees the diff.
         indexed = index_rows(manifest, DIST)
+        fl = floor()
+        below = sorted(f"{v} {t}" for v, t in indexed if version_key(v) < fl)
+        if below:
+            die(
+                f"{DIST} lists rows below MIN_OCX_VERSION ({', '.join(below[:3])}"
+                f"{', ...' if len(below) > 3 else ''}): the floor refuses those versions before any "
+                f"download, so the rows are dead data. Run `task dist:update`."
+            )
         for (version, target), r in sorted(indexed.items()):
             check_row(r, f"{version} {target}")
+        if version_key(pin) < fl:
+            # The one known state before the first release with `ocx vendor`.
+            if indexed:
+                die(
+                    f"{DIST} lists releases at or above MIN_OCX_VERSION but DEFAULT_OCX_VERSION is {pin}, "
+                    f"below it. Run `python3 scripts/bump_ocx.py` to move the pin."
+                )
+            print(f"OK: no release at or above MIN_OCX_VERSION is listed yet; DEFAULT_OCX_VERSION {pin} is below it")
+            return
         rows = validate(manifest, pin)
         exts = sorted({ext_of(r["filename"]) for r in rows})
         print(f"OK: {pin} x {len(rows)} targets, archives {exts}; {len(indexed)} rows checked")
@@ -494,28 +568,39 @@ def main():
     committed = load_snapshot()
     body, manifest = fetch_snapshot()
 
-    # Guards first: nothing is written until every one of them passes.
-    assert_additions_only(committed, manifest)
+    # Guards first: nothing is written until every one of them passes. Rows
+    # below the floor are dropped from both sides, so dropping them is no loss.
+    fl = floor()
+    incoming = supported(manifest)
+    assert_additions_only(supported(committed), incoming)
+    nothing_listed = not incoming["releases"]
+    if args.version and version_key(args.version) < fl:
+        die(f"--version {args.version} is below MIN_OCX_VERSION: the floor refuses it, so no row for it is kept")
     if args.snapshot_only:
         version = before  # a refresh, not a bump — the pin stays put
     elif args.version:
         version = args.version
+    elif nothing_listed:
+        version = before  # no release at or above the floor yet: the pin stays put
     else:
         assert_latest_stable(manifest)
-        version = newest_stable(manifest)
+        version = newest_stable(incoming)
         if version != before:
             assert_forward(before, version)
-    # Every target the committed pin covers has to survive the move; `before`
-    # is read from the committed snapshot, so upstream cannot shrink the set
-    # it is measured against.
-    rows = validate(manifest, version, {r["target"] for r in rows_for(committed, before)})
+    if nothing_listed and version_key(before) < fl and not args.version:
+        rows = []  # the known pre-vendor state: an empty table and a pin below the floor
+    else:
+        # Every target the committed pin covers has to survive the move; `before`
+        # is read from the committed snapshot, so upstream cannot shrink the set
+        # it is measured against.
+        rows = validate(incoming, version, {r["target"] for r in rows_for(committed, before)})
 
-    old_exts = sorted({ext_of(r["filename"]) for r in rows_for(manifest, before)}) if before != version else []
+    old_exts = sorted({ext_of(r["filename"]) for r in rows_for(incoming, before)}) if before != version else []
     new_exts = sorted({ext_of(r["filename"]) for r in rows})
 
-    # Raw bytes, never json.dumps: reformatting a 184-row security-boundary
-    # file would make every future diff unreadable.
-    DIST.write_bytes(body)
+    # Upstream's own bytes when nothing was dropped, never a reformat: that
+    # keeps every future diff readable. Dropped rows go through render().
+    DIST.write_bytes(body if incoming is manifest else render(incoming).encode())
     pin_changed = not args.snapshot_only and write_pin(version)
     ci = [] if args.snapshot_only else write_ci_pins(version)
 
@@ -529,8 +614,7 @@ def main():
     if old_exts and old_exts != new_exts:
         print(
             f"\nNOTE: archive format changed {old_exts} -> {new_exts}. Confirm "
-            f"archive_type() in ocx/private/manifest.bzl maps every new extension "
-            f"and that its docstring names the right cutover version."
+            f"archive_type() in ocx/private/manifest.bzl maps every new extension."
         )
 
 
