@@ -1,0 +1,6 @@
+{
+  "format_version": 1,
+  "packages": {
+    "jqlang/jq": "sha256:02069e62e92c702c6a5b0a93d97e97e0b37b0e8fd525419a586c2a20d2561cc9"
+  }
+}

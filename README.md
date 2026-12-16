@@ -2,19 +2,29 @@
 # rules_ocx
 
 Bazel module extension that provisions development tools through
-[OCX](https://ocx.sh) — the OCI-backed package manager. Bootstrap the pinned
-`ocx` CLI inside a repository rule, then let it resolve, download, and compose
-tool packages; consume them as ordinary runnable Bazel targets.
+[OCX](https://ocx.sh), the OCI-backed package manager. It vendors each tool
+set with `ocx vendor`. Tools run as ordinary Bazel targets in local actions
+and on remote executors that have no network and no `ocx`.
 
 rules_ocx deliberately **never re-implements OCX internals in Starlark**. All
-resolution goes through the `ocx` binary; the durable contracts are
+resolution goes through the `ocx` binary. The one `ocx` document it parses is
+the `manifest.json` that `ocx vendor` writes. The durable contracts are the
 `ocx.lock` digests and the OCI manifests.
+
+## Requirements
+
+- Bazel 9. The module declares `bazel_compatibility = [">=9.0.0"]`.
+- ocx 0.7.0 or newer. rules_ocx downloads a pinned `ocx` itself and runs `ocx vendor` for every set.
+- On Windows, long paths matter: see
+  [Windows: path length](docs/guides/windows-path-length.md). A build needs no
+  `--enable_runfiles`, because the launcher also reads the runfiles manifest.
+- `platforms` on every `ocx.project` and `ocx.package` tag.
 
 ## Quick start
 
 ```starlark
 # MODULE.bazel
-bazel_dep(name = "rules_ocx", version = "0.5.0")
+bazel_dep(name = "rules_ocx", version = "0.5.1")
 
 ocx = use_extension("@rules_ocx//ocx:extensions.bzl", "ocx")
 
@@ -23,15 +33,30 @@ ocx.project(
     name = "tools",
     ocx_toml = "//:ocx.toml",
     ocx_lock = "//:ocx.lock",
+    platforms = [
+        "darwin/arm64",
+        "linux/amd64",
+        "windows/amd64",
+    ],
 )
 
-# Ad-hoc: a single package, tag-floating or digest-pinned.
+# Ad-hoc: a single package, digest-pinned.
 ocx.package(
     name = "jq",
-    package = "ocx.sh/jqlang/jq:latest",
+    package = "ocx.sh/jqlang/jq:latest@sha256:c295300441831e002c0ba54df8e6126cdd4064c63be2464bdc6b68d0012beec6",
+    platforms = [
+        "darwin/arm64",
+        "linux/amd64",
+        "windows/amd64",
+    ],
 )
 
 use_repo(ocx, "jq", "tools")
+
+register_toolchains(
+    "@jq//:all",
+    "@tools//:all",
+)
 ```
 
 ```starlark
@@ -52,38 +77,36 @@ sh_test(
 )
 ```
 
-Every executable the toolchain's packages declare as their public surface
-(`ocx inspect --closure`, default group) becomes a runnable target
-`@tools//:<name>`; a host-platform `ocx.package()` exposes its own the same
-way at `@<name>//:<bin>` (with `platforms = [...]` the launchers live in the
-per-platform repos — the `@<name>` hub aliases only `//:content`, or the lazy
-`bins` names). A declared name that no directory on the composed PATH holds is
-dropped silently — a missing target raises no error, so check
-`bazel query @tools//...` if one you expected is absent.
+`platforms` names every platform an action may execute on, spelled as the
+lock keys it. Each one must be a platform the lock serves, or the build fails
+and names the platform. A build fetches only the set of the platform it
+executes on.
 
-Private executables stay out of the target list only while every package
-declares a complete `binaries` surface. If one does not, the fetch falls back
-to scanning PATH, which exposes that package's private executables too;
-`//:env.bzl`'s `OCX_SCANNED_PACKAGES` names the packages that forced it.
-`ocx.package()` also symlinks the package's `entrypoints/` next to
-`content/` — a separate ocx list, not targets.
+Every executable the selected tools declare becomes a target `@<name>//:<tool>`
+of the hub. The files of each platform are in the set repository
+`@<name>_<platform>`, for example `@tools_linux_amd64//:set`. Every character
+that is not a lowercase letter or digit becomes `_`.
+
+A tag vendors the groups it names as one set. Every action that uses one of
+its tools keys on the whole set. Declare one `ocx.project` tag per group a
+target needs, so that a change to an unrelated group leaves its key alone.
 
 ## How it works
+
+The whole model is on one page: [The vendor model](https://ocx.sh/integrations/bazel/concepts/design/).
 
 1. The `ocx` extension creates `@ocx_tool` by downloading the **pinned** ocx
    release listed in the vendored [`dist/dist.json`](dist/dist.json) snapshot
    of `https://setup.ocx.sh/dist.json` (sha256-verified).
-2. `ocx.project()` / `ocx.package()` repository rules shell out to that
-   binary: `ocx lock --check` (staleness gate), `ocx pull` / `ocx package
-   install` (populate the content-addressed store), `ocx --format json env --pinned`
-   (composed environment).
-3. Packages live in the shared `OCX_HOME` store (`~/.ocx` by default) —
-   content-addressed, digest-pinned, hardlink-composed. Repository rules run
-   unsandboxed, so the store is shared with your shell and CI,
-   fetched once per machine.
-4. Generated repos contain launcher scripts (skylib `native_binary`) that
-   apply the package environment and exec the store binaries — usable in
-   `tools =`, `$(location …)`, `sh_test` `env`, and `bazel run`.
+2. For each tag, the extension runs `ocx vendor --manifest-only` once per
+   platform and records which tools exist as a fact in `MODULE.bazel.lock`.
+   While the fact is current it runs no `ocx` and makes no request.
+3. Each set repository runs `ocx vendor` for its platform into a fresh scratch
+   `OCX_HOME` and generates its `BUILD.bazel` from `manifest.json` alone. The
+   hub declares one toolchain per platform and one `ocx_tool` per tool.
+4. A launcher is a native program, not a script. It applies the package
+   environment and starts the binary. It needs no shell, no `ocx` and no
+   network, so it runs on a remote executor that has none of them.
 
 ## Corporate mirrors
 
@@ -95,109 +118,138 @@ honored by the repository rules:
 | Env var | Effect |
 | --- | --- |
 | `OCX_INSTALL_DIST_URL` | Fetch the release manifest from your mirror instead of the vendored snapshot. The mirrored manifest is itself verified when it is named `<sha256>.json` (the form the setup.ocx.sh installers write); any other name is fetched unverified. |
-| `OCX_INSTALL_MIRROR_URL` | Rewrite the ocx binary download to `<mirror>/<tag>/<filename>`. The artifact sha256 is enforced either way — a mirror can move bytes, not change them. |
-| `OCX_MIRRORS` | JSON map `{"ocx.sh": "https://mirror.corp/ocx"}` — package pulls go to the mirror; `ocx.lock` digests stay keyed to the upstream host, so lockfiles are portable. |
+| `OCX_INSTALL_MIRROR_URL` | Rewrite the ocx binary download to `<mirror>/<tag>/<filename>`. The artifact sha256 is enforced either way. A mirror can move bytes, not change them. |
+| `OCX_INSTALL_BINARY`, `OCX_INSTALL_BINARY_SHA256` | Use a local `ocx` binary instead of a release. Both are required together. A wrong digest fails the fetch, and the binary must meet the [minimum `ocx`](#requirements). Pass them with `--repo_env` and `--lockfile_mode=off`. |
+| `OCX_MIRRORS` | JSON map `{"ocx.sh": "https://mirror.corp/ocx"}`. Package pulls go to the mirror. `ocx.lock` digests stay keyed to the upstream host, so lockfiles are portable. |
 | `OCX_INSECURE_REGISTRIES` | Allow plain-HTTP mirrors (comma list). |
-| `OCX_AUTH_<REGISTRY>_{TYPE,USER,TOKEN}` | Registry credentials (also: docker config). Not enumerable by Bazel — run `bazel fetch --force` after changing auth. |
+| `OCX_AUTH_<REGISTRY>_{TYPE,USER,TOKEN}` | Registry credentials (also: docker config). Not enumerable by Bazel, so run `bazel fetch --force` after changing auth. |
 
-Passed through to repo rules as well: `OCX_INDEX`, `OCX_OFFLINE`,
+Passed through to repo rules as well:
+`OCX_INDEX`, `OCX_OFFLINE`,
 `OCX_FROZEN`, `OCX_REMOTE`, `OCX_JOBS`, `OCX_DEFAULT_REGISTRY`, `OCX_CONFIG`,
-`OCX_NO_CONFIG`, `OCX_MANAGED_CONFIG`, `OCX_PATCHES`, `OCX_PATCH_SNAPSHOT`,
-`OCX_SIGSTORE_TRUSTED_ROOT`, `OCX_EXTRA_CA_CERTS` (extra TLS roots, e.g. a
-corporate proxy CA) — together with `OCX_MIRRORS` and `OCX_INSECURE_REGISTRIES` above, that is
-the whole forwarded set. `OCX_HOME` is resolved rather than forwarded: it
-selects the store the rules point ocx at.
+`OCX_NO_CONFIG`, `OCX_MANAGED_CONFIG`
+and `OCX_EXTRA_CA_CERTS` (extra TLS roots, for
+example a corporate proxy CA). Together with `OCX_MIRRORS` and
+`OCX_INSECURE_REGISTRIES` above, that is the whole forwarded set. `OCX_HOME` is
+never forwarded: every `ocx` run of the extension and the repository rules gets
+a fresh scratch `OCX_HOME`. The [update targets](docs/guides/update-locks.md)
+run in your own.
 
-The three path-valued ones (`OCX_CONFIG`, `OCX_PATCH_SNAPSHOT`,
-`OCX_SIGSTORE_TRUSTED_ROOT`) must be **absolute**: a repository rule runs from
+`OCX_CONFIG` must be **absolute**. A repository rule runs from
 Bazel's own working directory, so a relative value names a different file than
-it does in your shell and Bazel cannot watch it — it is refused rather than
-forwarded unwatched. `file://` on the trusted root is the one accepted
-spelling (ocx parses that one as a file reference): it is forwarded verbatim
-and watched at the path behind the prefix, which must itself be absolute. Any
-other scheme, and `file://` on the other two, are refused like any relative
-value.
+it does in your shell. Bazel cannot watch it. It is refused rather than
+forwarded unwatched. `OCX_CONFIG` is a list separated like `PATH` (`:` on Unix,
+`;` on Windows); every entry must be absolute and is watched.
 
-`OCX_NO_VERIFY` and `OCX_ALLOW_YANKED` are **not** among them: those two knobs
-are never read from the environment and are written on every invocation, so an
-exported value cannot switch verification off or let a yanked package through.
+`OCX_NO_VERIFY` and `OCX_ALLOW_YANKED` are **not** among them. Those two knobs
+are never read from the environment. They are written on every invocation, so
+an exported value cannot switch verification off or let a yanked package through.
 Ask for either explicitly with `ocx.policy(...)` below.
 
-**Migrating**: `OCX_ALLOW_YANKED` used to be forwarded. A CI job that exported
-it now resolves as if it had not — silently, with no error. (`OCX_NO_VERIFY` is
-new with ocx 0.6.0 and was never forwarded.) Move the intent into MODULE.bazel:
+`OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and `OCX_EXTRA_CA_CERTS` redirect or
+weaken the transport. So do the variables no table lists, which `ocx` inherits
+from the Bazel process: the proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`,
+`ALL_PROXY`, `NO_PROXY` and their lower-case spellings) change the route of a
+fetch, and on Linux `SSL_CERT_FILE` and `SSL_CERT_DIR` change the host trust
+store `ocx` reads. A change to one does not refetch, because Bazel does not
+know it. Pin digests (`ocx.lock`, or an `@sha256:` reference) to close that.
 
-```starlark
-# before: OCX_ALLOW_YANKED=1 in the CI environment
-ocx.policy(allow_yanked = True)   # after
-```
+`OCX_PROJECT`, `OCX_QUIET`, `OCX_NO_PROJECT`
+and `OCX_NO_CONFIG_REFRESH` are
+deliberately *not* passed through. Each carries a fixed value on every
+invocation. Project context comes from the explicit `--project` flag. An
+ambient `OCX_QUIET` would drop the stdout report, and the one report rules_ocx
+reads from stdout is the `ocx version` of a local binary. `OCX_NO_PROJECT`
+closes the directory walk a fetch would otherwise run from Bazel's own working
+directory.
 
-That is the explicit pair, not the whole surface. `OCX_SIGSTORE_TRUSTED_ROOT`
-is site-authoritative: with no `sigstore_trusted_root` attr set, an exported
-value replaces the trust anchor signatures are checked against, and
-`OCX_MIRRORS`/`OCX_INSECURE_REGISTRIES` redirect the transport. Set
-`sigstore_trusted_root` and pin digests (`pins`, or an `@sha256:` reference) to
-close both.
-
-`OCX_PROJECT`, `OCX_GLOBAL`, `OCX_QUIET`, `OCX_NO_PROJECT`,
-`OCX_NO_CONFIG_REFRESH`, `OCX_NO_CONSENT` and `OCX_TOOLCHAIN_DIR` are
-deliberately *not* passed through — each carries a fixed value on every
-invocation. Project context comes from the explicit
-`--project` flag (which `--global` refuses to combine with), `--quiet` would
-suppress the JSON reports the rules parse, `OCX_NO_PROJECT` closes the
-directory walk a fetch would otherwise run from Bazel's own working directory,
-the managed-config refresh wants a TTY no repo rule has, `OCX_NO_CONSENT`
-means no shell-activation consent stamp is written, and an empty
-`OCX_TOOLCHAIN_DIR` keeps the `ocx pull` render in the fetched repository.
+`OCX_NO_CONFIG_REFRESH=1` keeps the background managed-config refresh off, so
+a fetch never changes the managed tier.
 
 ## Weakening posture: `ocx.policy`
 
 Guide: <https://ocx.sh/integrations/bazel/concepts/trust-and-config/>.
 
 ```starlark
-# MODULE.bazel — root module only, at most one tag; every attr defaults off.
+# MODULE.bazel: root module only, at most one tag; every attr defaults off.
 ocx.policy(
     allow_unverified = True,       # OCX_NO_VERIFY=1 on every ocx call
     allow_yanked = True,           # OCX_ALLOW_YANKED=1
-    sigstore_trusted_root = "//:trusted-root.json",
 )
 ```
 
 With no tag the defaults apply and nothing is loosened. The tag cannot *enable*
-verification: ocx attaches that only under an operator-configured
-`[[trust.policy]]`, so these attrs can only decline to switch it off. A
-non-root or duplicate tag fails the build before any repository is declared.
+verification. A non-root or duplicate tag fails the build before any
+repository is declared.
 
-Root-only governs the **tag**. The same three attrs also sit on the public
-`ocx_project_repo` / `ocx_package_repo` rules in `//ocx:defs.bzl`, so a module
-that declares one of those directly — instead of going through this extension —
-sets its own posture, and nothing stops it.
+Root-only governs the **tag**. The same two attrs also sit on the public
+`ocx_set_repo` rule in `//ocx:defs.bzl`. A module that declares that rule
+directly, instead of going through this extension, sets its own posture.
 
-## Managed config & patches
+`allow_unverified` writes `OCX_NO_VERIFY=1` on every `ocx` call. For every
+registry of the build it turns off the signature check of every package (the
+publishers an index lists and every `[[trust.policy]]`), every refusal that
+check raises (`signatures = "required"` included, unless the system config locks
+it) and the signature check of the index catalog (an `index_signature =
+"enforce"` refusal included). One setting stops it. A system config that sets
+`signatures = "required"` for a registry makes `ocx` refuse it with exit 81
+(`no_verify_refused`). Only the value `required` counts, and only from the
+system config, where `ocx` locks it. The same value in a user, `$OCX_HOME` or
+`OCX_CONFIG` file is not locked, so `allow_unverified` overrides it. A locked
+`[[trust.policy]]` and a locked `index_signature` do not stop it.
+
+### What a fetch verifies
+
+`ocx` verifies a package under a `[[trust.policy]]` whose `scope` covers it, or
+under the publishers the index lists for it, which the registry's `signatures`
+setting governs (`if_declared`, the default, checks a package that lists
+publishers; `required` refuses one that lists none; `off` skips the check). The
+publishers count only from a committed copy of the package root, and a request
+that names a digest reads that copy alone. A fetch runs in a scratch
+`OCX_HOME` that holds none, so by kind:
+
+- `project` and `package` with a digest: the default verifies nothing, and
+  `required` refuses every package with exit 81.
+- `package` with a tag: the extension checks the publishers once, when it
+  resolves the tag. The set fetch names the digest and does not, so `required`
+  refuses it with exit 81.
+- `package` with `index`: the roots committed in the snapshot count. The default
+  checks a package whose root lists publishers, and `required` refuses one whose
+  root lists none.
+
+A `[[trust.policy]]` verifies every kind. Put it in the file `config` names, and
+add `no_config = True` so that no user or home config supplies a policy beside it:
+
+```toml
+# ocx-config.toml, named by config = "//:ocx-config.toml"
+[[trust.policy]]
+scope = "ocx.sh/acme/*"
+signers = [{ kind = "key", key_pem = "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n" }]
+```
+
+[Trust and config](docs/concepts/trust-and-config.md#what-a-fetch-verifies)
+holds the table and the exit codes.
+
+## Managed config
 
 Guide: <https://ocx.sh/integrations/bazel/concepts/trust-and-config/>.
 
-ocx layers its site configuration system → user → `$OCX_HOME/config.toml` →
-managed-config snapshot → `OCX_CONFIG` → `--config`, and the repository rules
-run inside that chain rather than around it: whatever mirrors, registries and
-`[patches]` your host config declares apply to the fetch.
+ocx layers its configuration system, user, `$OCX_HOME/config.toml`,
+managed-config snapshot, `OCX_CONFIG` and `--config`. The repository rules run
+inside that chain rather than around it. Whatever mirrors and
+registries your system and user config declare apply to the fetch. The
+`$OCX_HOME` tiers of your machine do not, because every fetch run has a scratch
+home.
 
-Because Bazel can only invalidate on inputs it knows, **every discovered config
-path is watched** (with three exceptions, below) — including the ones that do
-not exist yet. Creating
-`~/.ocx/config.toml`, or letting `ocx config update` refresh the managed
-snapshot, refetches the ocx repos. That is deliberate: a config edit that
-changes what a fetch resolves must not survive as a stale cache entry.
-
-Three exceptions: `/etc/ocx/config.toml` is skipped on Windows (ocx still
-reads that literal path there, drive-relative, but it is not an absolute
-Windows path and cannot be watched as spelled — a documented gap),
-`isolated_home = True` drops the `$OCX_HOME`-rooted tiers (they sit
-inside the repository being fetched, which Bazel cannot watch), and a lazy
-`ocx.package(bins = …)` watches no tier at all — it never runs ocx at fetch
-time, so its launcher resolves the host config live on first execution
-instead. `ocx.project(bins = …)` is unaffected: it builds — and watches — the
-environment before the lazy branch, because its `ocx lock --check` needs it.
+Because Bazel can only invalidate on inputs it knows, a set repository
+**watches every config file ocx would discover**, including the ones that do
+not exist yet: the system file of the OS, the user file and every entry of an
+ambient `OCX_CONFIG`. Creating a user config file refetches the set
+repositories. That is deliberate: a config edit that changes what a fetch
+resolves must not survive as a stale cache entry. Under `no_config` (the attr,
+or an ambient `OCX_NO_CONFIG`) the system file stays watched, because ocx still
+loads it. [The config chain](docs/concepts/config-chain.md#the-config-chain)
+names the paths per OS.
 
 Two attrs on both `ocx.project()` and `ocx.package()` take the host out of the
 loop:
@@ -207,97 +259,95 @@ ocx.project(
     name = "dev_tools",
     ocx_toml = "//:ocx.toml",
     ocx_lock = "//:ocx.lock",
+    platforms = ["linux/amd64"],
     config = "//:ocx-config.toml",  # committed site config
-    no_config = True,               # ignore every discovered tier
+    no_config = True,               # ignore the discovered tiers
 )
 ```
 
-`config` sets `OCX_CONFIG` (overriding an ambient one) and is watched;
-`no_config` sets `OCX_NO_CONFIG=1`, dropping the system, user, `$OCX_HOME` and
-managed tiers while keeping an explicit `config`. It also blanks an ambient
-`OCX_CONFIG`, `OCX_PATCHES` and `OCX_PATCH_SNAPSHOT`, which `OCX_NO_CONFIG`
-alone does not prune — so a CI job that exports `OCX_PATCH_SNAPSHOT` and sets
-`no_config = True` loses its patch pinning unless it also passes the
-`patch_snapshot` attr, and nothing diagnoses that. Together the two attrs are
-the hermetic pattern — the build reads exactly the file you committed. Lazy
-launchers (`bins`) carry both into their runfiles, so a deferred
-`ocx exec` / `ocx package exec` sees the same configuration the fetch did —
-which also means each file is copied into the repository and uploaded as an
-input with every action: keep credentials out of them.
+`config` sets `OCX_CONFIG` and overrides an ambient one. `no_config` sets
+`OCX_NO_CONFIG=1`, which drops the user, `$OCX_HOME` and managed tiers and
+every section of the system config that it does not lock. A `[[trust.policy]]`
+or `signatures` setting in a dropped tier goes with it. `no_config` keeps an
+explicit `config`, and it blanks an ambient `OCX_CONFIG`. Together the two attrs
+are the hermetic pattern: the build reads the file you committed, plus whatever
+the system config locks. A build that relies on a policy puts it in the `config`
+file.
 
-**Patches** are companion packages a site config composes onto a base package's
-environment (a `[patches]` table; never the project `ocx.toml`). `ocx lock
---check` deliberately does not cover them, so freeze them explicitly:
+**Pinning a Sigstore trusted root.** ocx takes the trusted root of a verifying
+fetch from a `[sigstore."<fulcio host>"]` table in its config tiers. Every fetch
+run has a scratch `$OCX_HOME`, so its `sigstore/trusted-root.json` convention
+file never exists. A build pins the root in the file `config` names:
 
-```console
-$ ocx patch freeze          # writes patches.snapshot.json next to ocx.lock
+```toml
+# ocx-config.toml, named by config = "//:ocx-config.toml"
+[sigstore."fulcio.sigstore.dev"]   # or your own Fulcio host
+trusted_root_json = '''{ ...the trusted-root document... }'''
 ```
 
-Commit that file and point `patch_snapshot = "//:patches.snapshot.json"` at
-it — it sets `OCX_PATCH_SNAPSHOT` and pins the companion digests. Without it,
-companions resolve at fetch time. `ocx patch sync` is the only way to refresh
-the snapshot; it mutates and needs the network (offline it exits 81).
+The table supplies the root, which a keyless signer needs and a key signer does
+not. `config` reaches ocx by path, not as a copy, so
+`trusted_root = "trusted-root.json"` resolves against the directory of that
+config file, and Bazel watches only the config file: an edit to a root kept
+beside it does not refetch. The same holds for any file a watched config file
+points at, whichever tier names it: the path form of `extra_ca_certs` and the
+`key` file of a `[[trust.policy]]` signer. Use the inline forms
+`trusted_root_json`, `extra_ca_certs_pem` and `key_pem`, so that one watched
+file carries the document. A table the system config locks wins over `config`.
 
 **Managed config in CI**: a `[managed]` source that is required (the default)
-but has never been synced exits **78 on every ocx command** — `lock --check`
-included, before any network call. The repository rules never run `ocx config
-setup` or `ocx config update` themselves; adoption stays an explicit human
-step. The failure message names the command to run, and `no_config = True` /
-`OCX_NO_CONFIG=1` opts the build out of the tier entirely. The background
-snapshot refresh is pinned off (`OCX_NO_CONFIG_REFRESH=1`) — it wants a TTY no
-repository rule has.
+exits **78 on every ocx command** while no snapshot is synced. A fetch's scratch
+`$OCX_HOME` holds none. The repository rules never run `ocx config setup` or
+`ocx config update` themselves. Adoption stays an explicit human step. The
+failure message names the command to run, and `no_config = True` or
+`OCX_NO_CONFIG=1` opts the build out of the tier.
 
 ## Reproducibility
 
 Guide: <https://ocx.sh/integrations/bazel/guides/ci-reproducible/>.
 
 - **Project tier** is fully pinned by your committed `ocx.lock` (per-platform
-  sha256 digests). A stale lock fails the fetch with instructions. Nothing is
-  written to your checkout: no shell-activation consent stamp
-  (`OCX_NO_CONSENT=1`, eager fetch and lazy launchers alike), and the
-  toolchain home `ocx pull` renders lands in the fetched repository, not in a
-  `.ocx/` next to your `ocx.toml`. Launchers compose digest-pinned store paths
-  (`--pinned`), never the moving `.ocx/toolchain/links` tree.
+  sha256 digests). A stale lock fails the fetch with exit 65 and names
+  `ocx lock`. Nothing is written to your checkout.
 - **Package tier**, pick one:
-  - `index = "//:index"` — commit an index snapshot
-    (`ocx --index index index update ocx.sh/jqlang/jq`); tags resolve frozen from it,
-    so `:latest` stays reproducible until you refresh the snapshot. OCX's
-    native tag locking, works across all `platforms`.
-  - `pins = {"linux/amd64": "sha256:…"}` — explicit per-platform manifest
-    digests (reported by `ocx package install -p <platform>`).
-  - Neither: floating tags resolve at fetch time; the fetch log prints the
-    resolved digest.
-- Remote execution is a non-goal for now: launchers reference absolute
-  `OCX_HOME` store paths (the nixpkgs model). Use `isolated_home = True` to
-  keep a store per repository if you need stricter isolation — at the cost
-  of a full per-repository re-download, and it cannot be combined with
-  `bins` (lazy provisioning) below.
+  - `index = "//:index"` freezes tags. Commit an index snapshot
+    (`ocx --index index index update ocx.sh/jqlang/jq`) and tags resolve from
+    it until you refresh it.
+  - A digest in the identifier (`ocx.sh/jqlang/jq:latest@sha256:...`) pins the
+    package. The extension records a fact for it, and the repositories it
+    produces are reproducible.
+  - Neither: a floating tag resolves once, and the extension records the
+    platform manifest digests in `MODULE.bazel.lock`. A moved tag changes
+    nothing until `bazel mod deps --lockfile_mode=update
+    --repo_env=RULES_OCX_UPDATE=<hub>`. A `project` or `index` hub updates its
+    own files with `bazel run @<hub>//:update`. See
+    [Update locked tools](docs/guides/update-locks.md).
+- Commit `MODULE.bazel.lock`, so that a fresh checkout reads the facts and runs
+  no `ocx` before a set is fetched.
 
-## Lazy provisioning
+## Remote execution and caching
 
 Guide: <https://ocx.sh/integrations/bazel/guides/remote-cache/>.
 
-Add `bins = [...]` to `ocx.project()` or `ocx.package()` and nothing is
-pulled at fetch time: each name becomes a launcher that re-enters
-`ocx exec` / `ocx package exec`, materializing content on its first
-execution. Tool content never becomes a Bazel action input — actions key on
-the lockfile (project) or the digest-pinned reference (package, so `pins`
-or `@sha256:` is required) — and the POSIX launchers resolve everything
-through runfiles, so the keys are identical across machines. The result: a
-fully remote-cached build downloads **no tool content at all**, even on a
-pristine machine. The first cache-miss action on a machine pays the pull
-once, into the shared content-addressed store.
+Remote execution is supported. Bazel uploads a set as the inputs of every
+action that uses one of its tools. The native launcher needs nothing else on
+the executor.
 
-Trade-offs: `bins` names are not validated at fetch time, `//:content` /
-`//:env.bzl` are unavailable (they would need materialized bytes), and the
-first executions on a cold machine race on the store
-([ocx-sh/ocx#179](https://github.com/ocx-sh/ocx/issues/179)).
+- Only trusted CI lanes write a shared remote repository contents cache. Each
+  set is fetched into a scratch `OCX_HOME` from digest-verified blobs, and the
+  home of the machine is never read.
+- Empty directories of a package are not visible to actions on a remote
+  executor.
+- A Windows set cannot carry symlinks, because Bazel declares none there. A
+  Windows set whose manifest lists a link fails and names the package.
+- A set repository keeps no layer cache between fetches. Give the tag
+  `blob_dirs`, directories of pre-fetched blobs, when a fetch must run offline.
 
 ## API docs
 
 Read the tutorial, guides and API reference at <https://ocx.sh/integrations/bazel/>.
-Stardoc generates the API pages into [`docs/`](docs/); regenerate with `bazel run //docs:update`.
-The site builds from `docs/` with `task site:build`.
+Stardoc generates the API pages into [`docs/`](docs/). Regenerate them with
+`bazel run //docs:update`. The site builds from `docs/` with `task site:build`.
 
 ## Documentation
 
@@ -307,9 +357,9 @@ The site builds from `docs/` with `task site:build`.
 
 ## Examples
 
-- [`examples/project`](examples/project) — workspace toolchain from ocx.toml/lock, eager + lazy
-- [`examples/package`](examples/package) — ad-hoc packages: floating, frozen-index, digest-pinned, lazy
-- [`examples/cross_platform`](examples/cross_platform) — per-platform repos + transitions
+- [`examples/project`](examples/project): workspace toolchain from ocx.toml/lock, and a repository rule that runs a tool of a set
+- [`examples/package`](examples/package): ad-hoc packages: floating, frozen-index and digest-pinned
+- [`examples/cross_platform`](examples/cross_platform): one package for five platforms, launcher and ABI checks
 
 ## License
 
