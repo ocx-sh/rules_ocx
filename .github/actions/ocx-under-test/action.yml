@@ -1,8 +1,10 @@
 name: ocx-under-test
 description: >-
-  Point rules_ocx at the ocx build named in e2e/rbe/ocx-under-test.txt (a canary build of the ocx repository's
-  main branch, signature-verified) and export OCX_INSTALL_BINARY and OCX_INSTALL_BINARY_SHA256 to the later steps. The
-  template-owned verify-basic and verify-deep workflows get the same effect from the ci:* and deep:* tasks;
+  Point rules_ocx at the ocx build named in e2e/rbe/ocx-under-test.txt, signature-verified: a canary build of
+  the ocx repository's main branch (ghcr.io/ocx-sh/ocx/cli[:tag]@sha256:<hex>), or a pull request build
+  (ghcr.io/ocx-sh/dev/cli[:tag]@sha256:<hex> plus a line signer-ref: refs/heads/<branch>). Exports
+  OCX_INSTALL_BINARY and OCX_INSTALL_BINARY_SHA256 to the later steps.
+  The template-owned verify-basic and verify-deep workflows get the same effect from the ci:* and deep:* tasks;
   both run scripts/ocx_under_test.sh. No file, no effect: the released pin stays in force.
 
 inputs:
