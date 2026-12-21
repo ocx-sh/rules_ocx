@@ -1,1 +1,2 @@
-ghcr.io/ocx-sh/ocx/cli:0.7.0-canary_20261214191621@sha256:86bfc0d21bf2d638b0ed99bcd8f050178f34566c15d33cfbb5ea1caec778a9cd
+ghcr.io/ocx-sh/dev/cli:0.7.0-pr873_20261221134316@sha256:bd5b75c2321f47bc7944efbce0d698342e18ff19db51acd2d5b7b39add842de7
+signer-ref: refs/heads/hex/vendor-site-patches
