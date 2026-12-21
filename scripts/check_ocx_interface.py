@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The OCX Authors
-"""Guard: rules_ocx runs ocx only through its two vendor commands (and, in the update targets, `update`).
+"""Guard: rules_ocx runs ocx only through its two vendor commands (and, in the update targets, `update`; in the sync, `config update`).
 
 Usage: check_ocx_interface.py [ROOT]   (default: the repository root)
 
@@ -60,6 +60,12 @@ the arguments of `ocx --project <toml> update --no-pull ...` and
 (exact paths) a `subcommand` finding for `update` or `index` is dropped; every
 other finding there, and every subcommand in any other file, still counts.
 
+The managed-config sync is the other exception: `ocx/private/repo_utils.bzl` builds the argv of
+`ocx config update` (a rule syncs a managed config into its scratch home) and
+`ocx/tests/repo_utils_test.bzl` spells it. In exactly those two files the pair `config`, `update` is not a
+finding; `config` with any other verb (`config setup`) is one there too, and `config update` in any other
+file is refused.
+
 Limits (a regex guard, not a Starlark parser): a key or segment built from a
 variable, an argv split across several variables or functions, and a subcommand
 passed through a helper other than `run_ocx` are invisible. Upgrade the guard
@@ -91,6 +97,9 @@ OPEN, CLOSE = "([{", ")]}"
 # The update targets bake the argv of `ocx update` / `ocx index update`; these two files may hold those two names.
 UPDATE_ARGV_FILES = frozenset({"ocx/private/update_repo.bzl", "ocx/tests/update_repo_test.bzl"})
 UPDATE_ARGV_FINDINGS = tuple(f": subcommand: ocx subcommand `{name}` is not a vendor form" for name in ("update", "index"))
+# The managed-config sync is the one run that may spell `config update`: its argv is built in the first file
+# and its unit test spells it in the second. `config setup` and every other `config` verb stay refused everywhere.
+CONFIG_UPDATE_FILES = frozenset({"ocx/private/repo_utils.bzl", "ocx/tests/repo_utils_test.bzl"})
 # The one parse surface: it builds the manifest struct, so the metadata class skips it.
 METADATA_EXEMPT = "ocx/private/vendor_manifest.bzl"
 
@@ -187,10 +196,18 @@ class Source:
         return [self.strings[s][1] if s in self.strings else None for s, _ in self.elements(a, b)]
 
 
-def argv_hit(items, strong, weak):
-    """The offending subcommand in a list of direct string items, or None."""
+def argv_hit(items, strong, weak, config_update=False):
+    """The offending subcommand in a list of direct string items, or None.
+
+    With `config_update` the pair `config`, `update` is skipped whole; `config` with any other
+    verb (`setup`) is still a hit.
+    """
+    skip = -1
     for idx, s in enumerate(items):
-        if s not in SUBCOMMANDS:
+        if idx == skip or s not in SUBCOMMANDS:
+            continue
+        if config_update and s == "config" and items[idx + 1 : idx + 2] == ["update"]:
+            skip = idx + 1
             continue
         if s == "package":
             nxt = next((t for t in items[idx + 1 :] if t is not None), None)
@@ -211,6 +228,7 @@ def scan_text(src, name):
         found.add((sc.line(offset), cls, msg))
 
     file_pair = bool(FORMAT_PAIR.search(text))
+    config_update = name in CONFIG_UPDATE_FILES
 
     # run_ocx(...) calls: every direct string argument is argv; lists inside are strong.
     call_spans = []
@@ -222,7 +240,7 @@ def scan_text(src, name):
         if b < 0:
             continue
         call_spans.append((a, b))
-        hit = argv_hit(sc.direct_strings(a + 1, b), True, True)
+        hit = argv_hit(sc.direct_strings(a + 1, b), True, True, config_update)
         if hit:
             add(m.start(), "subcommand", f"ocx subcommand `{hit}` is not a vendor form")
 
@@ -248,7 +266,7 @@ def scan_text(src, name):
             or after.startswith("+")
             or (file_pair and before.endswith("("))
         )
-        hit = argv_hit(items, strong, weak)
+        hit = argv_hit(items, strong, weak, config_update)
         if hit:
             add(i, "subcommand", f"ocx subcommand `{hit}` is not a vendor form")
 
@@ -274,9 +292,12 @@ def scan_text(src, name):
             exec_spans.append((m.end() - 1, b))
 
     for start, (end, value) in sc.strings.items():
-        m = CMDLINE.search(value) if any(a < start < b and "{" not in stack(a, start) for a, b in exec_spans) else None
-        if m and m.group(1) in SUBCOMMANDS and not (m.group(1) == "package" and m.group(2) == "vendor"):
-            add(start, "subcommand", f"command line `{m.group(0)}` runs a non-vendor ocx command")
+        in_exec = any(a < start < b and "{" not in stack(a, start) for a, b in exec_spans)
+        for m in CMDLINE.finditer(value) if in_exec else ():
+            if config_update and (m.group(1), m.group(2)) == ("config", "update"):
+                continue
+            if m.group(1) in SUBCOMMANDS and not (m.group(1) == "package" and m.group(2) == "vendor"):
+                add(start, "subcommand", f"command line `{m.group(0)}` runs a non-vendor ocx command")
         if HOME_FILES.search(value) or HOME_SLASH.search(value):
             add(start, "home-path", f"ocx home path `{value}`")
         # metadata key context, read off the masked twin

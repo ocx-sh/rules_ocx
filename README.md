@@ -297,10 +297,13 @@ file carries the document. A table the system config locks wins over `config`.
 
 **Managed config in CI**: a `[managed]` source that is required (the default)
 exits **78 on every ocx command** while no snapshot is synced. A fetch's scratch
-`$OCX_HOME` holds none. The repository rules never run `ocx config setup` or
-`ocx config update` themselves. Adoption stays an explicit human step. The
-failure message names the command to run, and `no_config = True` or
-`OCX_NO_CONFIG=1` opts the build out of the tier.
+`$OCX_HOME` holds none, so unless `no_config` is set the repository rules run
+`ocx config update` in that scratch home before each ocx run that loads
+configuration; a managed source supplied through `OCX_MANAGED_CONFIG` or a
+`[managed]` seed is synced there. The rules never run `ocx config setup`, and
+the client's own home is never read. A failed sync fails the fetch with a hint
+naming `OCX_MANAGED_CONFIG`, and `no_config = True` or `OCX_NO_CONFIG=1` opts
+the build out of the tier.
 
 ## Reproducibility
 

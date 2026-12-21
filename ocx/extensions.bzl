@@ -23,7 +23,7 @@ load("//ocx/private:download.bzl", "fetch_ocx_binary", "ocx_download")
 load("//ocx/private:facts.bzl", "declaration_kind", "fact_decode", "fact_hit", "fact_key", "fact_value", "manifest_env", "pinned_identifier", "resolve_args", "result_lines", "root_digest", "same_index_check", "snapshot_inputs", "update_names", "update_warning")
 load("//ocx/private:hub.bzl", "hub_platform_error", "ocx_hub_repo")
 load("//ocx/private:platforms.bzl", "host_info", "platform_constraints", "slug")
-load("//ocx/private:repo_utils.bzl", "POLICY_ATTRS", "path_list_entry_error", "policy_kwargs", "resolve_policy", "run_ocx")
+load("//ocx/private:repo_utils.bzl", "PATCHES_TAG_ATTR", "POLICY_ATTRS", "path_list_entry_error", "policy_kwargs", "resolve_policy", "run_ocx", "sync_managed_config")
 load("//ocx/private:set_repo.bzl", "manifest_only_hint", "ocx_set_repo", "vendor_args")
 load("//ocx/private:update_repo.bzl", "has_update_target", "ocx_update_repo")
 load("//ocx/private:vendor_manifest.bzl", "parse_manifest", "tag_name_error")
@@ -107,6 +107,7 @@ _project = tag_class(
             mandatory = True,
             doc = "The project ocx.toml.",
         ),
+        "patches": PATCHES_TAG_ATTR,
         "platforms": attr.string_list(
             mandatory = True,
             doc = _PLATFORMS_DOC,
@@ -172,6 +173,7 @@ _package = tag_class(
                   "digest each listed platform resolved to, and a tag resolves again only on a " +
                   "fact miss.",
         ),
+        "patches": PATCHES_TAG_ATTR,
         "platforms": attr.string_list(
             mandatory = True,
             doc = _PLATFORMS_DOC,
@@ -286,6 +288,9 @@ def _resolve(mctx, binary, host, policy, tier, kind, tag, lock_text, attempt = "
             fail(built.error)
         argv = resolve_args(kind, built.args)
         env = manifest_env(str(mctx.path(scratch + "/home")), config, tag.no_config, policy.allow_unverified, policy.allow_yanked)
+
+        # The sync of the managed config into this run's scratch home, with this run's environment.
+        sync_managed_config(mctx, binary, env, host.is_windows)
         run_ocx(mctx, binary, argv, env, "ocx vendor --manifest-only for '{}'".format(platform), host.is_windows, lambda code: manifest_only_hint(kind, code, tag))
         text = mctx.read(out.get_child("manifest.json"), watch = "no")
         parsed = parse_manifest(text, manifest_only = True)
@@ -456,6 +461,7 @@ def _ocx_impl(module_ctx):
                         expected_tools = ["{}:{}".format(row[0], row[1]) for row in rows],
                         config = tag.config,
                         no_config = tag.no_config,
+                        patches = tag.patches,
                         **policy_kwargs(policy)
                     )
                     sets[platform] = "@{}//:toolchain_impl".format(repos[platform])

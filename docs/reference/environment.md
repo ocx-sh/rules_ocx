@@ -22,7 +22,7 @@ Pass both with `--repo_env` and add `--lockfile_mode=off`, because the pair is n
 
 ## Site: forwarded unchanged
 
-The repository rules read these ten variables from the environment of the Bazel client and pass each one to `ocx`.
+The repository rules read these eleven variables from the environment of the Bazel client and pass each one to `ocx`.
 
 | Variable | Effect |
 | --- | --- |
@@ -35,7 +35,8 @@ The repository rules read these ten variables from the environment of the Bazel 
 | `OCX_JOBS` | Maximum number of packages pulled in parallel. |
 | `OCX_INDEX` | Path of the local index directory. |
 | `OCX_DEFAULT_REGISTRY` | The registry a bare identifier resolves under. |
-| `OCX_MANAGED_CONFIG` | OCI reference that overrides the `[managed]` source. |
+| `OCX_MANAGED_CONFIG` | OCI reference that overrides the `[managed]` source. The rules sync it with `ocx config update` unless `no_config` is set. |
+| `OCX_VENDOR_PATCHES` | Boolean. Bake patches into a vendored set. The `patches` attribute of the tag wins over it, and a changed value fetches the set again ([patches](../concepts/config-chain.md#patches)). |
 
 `OCX_MIRRORS`, `OCX_INSECURE_REGISTRIES` and `OCX_EXTRA_CA_CERTS` can weaken transport.
 

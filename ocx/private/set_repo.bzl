@@ -4,7 +4,7 @@
 """Repository rule that vendors one platform's tool set with `ocx vendor`."""
 
 load(":manifest.bzl", "is_sha256")
-load(":repo_utils.bzl", "CONFIG_ATTRS", "POLICY_ATTRS", "SYSEXIT_HINTS", "execute_ocx", "make_isolated_ocx_env", "ocx_bin")
+load(":repo_utils.bzl", "CONFIG_ATTRS", "POLICY_ATTRS", "SYSEXIT_HINTS", "VENDOR_PATCHES_MIN_OCX", "execute_ocx", "make_isolated_ocx_env", "ocx_bin", "sync_managed_config_result")
 load(":vendor_manifest.bzl", "RESERVED_NAMES", "read_manifest")
 
 visibility(["//ocx", "//ocx/tests"])
@@ -213,6 +213,8 @@ def cross_check(manifest, expected):
         tail,
     )
 
+_PATCHES_FLAGS = {"auto": [], "on": ["--vendor-patches"], "off": ["--no-vendor-patches"]}
+
 def vendor_args(attr_values):
     """The ocx argv after the binary for one vendor call.
 
@@ -223,7 +225,9 @@ def vendor_args(attr_values):
     The optional field `manifest_only` drops the link flags: `ocx` refuses them
     beside `--manifest-only`. Root flags (`--project <toml>`, `--index`, one `--blob-dir`
     per blob dir) come before `vendor`; they are read from the optional
-    fields `project`, `index` and `blob_dirs` of `attr_values`.
+    fields `project`, `index` and `blob_dirs` of `attr_values`. The optional field
+    `patches` adds `--vendor-patches` for `on` and `--no-vendor-patches` for
+    `off`, after the link flags; `auto` (the default) and `manifest_only` add none.
 
     The optional fields `kind` and `hub` select the per-kind form. Kind `index`
     adds `--frozen` before `--index`. The package is passed as given: the
@@ -254,6 +258,12 @@ def vendor_args(attr_values):
     common = ["-o", attr_values.out, "-p", attr_values.platform]
     if not getattr(attr_values, "manifest_only", False):
         common += ["--symlink-mode", "skip", "--hardlink-mode", "copy"]
+
+        # `auto` adds no flag: the variable decides. The manifest-only run ignores the switch.
+        patches = getattr(attr_values, "patches", "auto")
+        if patches not in _PATCHES_FLAGS:
+            return struct(args = [], error = "rules_ocx: patches must be one of auto, on or off, got '{}'".format(patches), identifier = "")
+        common += _PATCHES_FLAGS[patches]
     if attr_values.tier == "project":
         for what, values in [("group", attr_values.groups), ("binding", attr_values.bindings)]:
             for value in values:
@@ -311,10 +321,37 @@ def vendor_failure(args, code, stderr, kind = "", hub = ""):
         return ""
     hint = SYSEXIT_HINTS.get(code)
     text = "ocx {} failed (exit {}): {}{}".format(" ".join(args), code, stderr.strip(), "\nhint: " + hint if hint else "")
+    extra = vendor_flag_hint(args, code, stderr)
+    if extra:
+        text += "\nhint: " + extra
     if kind in ["tag", "pinned"] and code in _MANIFEST_GONE_CODES:
         fix = "run bazel mod deps --lockfile_mode=update --repo_env=RULES_OCX_UPDATE={}".format(hub) if kind == "tag" else "pin another digest in the identifier"
         text += "\nhint: the platform manifest MODULE.bazel.lock pins for '{}' may be gone from the registry; {}".format(hub, fix)
     return text
+
+_PATCHES_FLAGS_NAMED = ["--vendor-patches", "--no-vendor-patches"]
+
+def vendor_flag_hint(args, code, stderr):
+    """The extra hint of a vendor run whose ocx does not know a patch flag it was given (pure).
+
+    Exit 64 is also a bad identifier or group, so the hint needs the flag in the
+    argv and named in ocx's own answer.
+
+    Args:
+        args: the argv after the binary.
+        code: exit code.
+        stderr: captured stderr.
+
+    Returns:
+        the hint text, or "".
+    """
+    if code != 64:
+        return ""
+    for flag in _PATCHES_FLAGS_NAMED:
+        if flag in args and flag in stderr:
+            return ("this ocx does not know {}: `patches = \"on\"` and `patches = \"off\"` need ocx {} or newer " +
+                    "(ocx.download(version = '…')); `patches = \"auto\"` runs with any ocx this rules_ocx supports").format(flag, VENDOR_PATCHES_MIN_OCX)
+    return ""
 
 _TAG_OFFLINE_CODES = [69, 75, 81]
 
@@ -338,6 +375,25 @@ def manifest_only_hint(kind, code, tag):
     if kind == "index" and code == 81:
         return "the index snapshot {} has no entry for {}; run bazel run @{}//:update".format(tag.index, tag.package, tag.name)
     return ""
+
+def set_reproducible(pinned, patches, vendor_patches, configured = False):
+    """Whether a fetched set is a function of its declaration and the lock (pure).
+
+    A tree that carries patches also depends on the patch configuration, which
+    lives in the environment and in a remote document, so it is never reproducible.
+
+    Args:
+        pinned: the root is a lock or a digest-pinned identifier.
+        patches: the `patches` attr: "auto", "on" or "off".
+        vendor_patches: the value of OCX_VENDOR_PATCHES the run saw, "" when unset.
+        configured: the managed-config sync reported a configured source.
+
+    Returns:
+        True when `repo_metadata(reproducible = True)` may be returned.
+    """
+    if not pinned or patches == "on" or configured:
+        return False
+    return not (patches == "auto" and vendor_patches != "")
 
 def _path_flag(rctx, label):
     """Absolute path of a label attr, watched so an edit refetches."""
@@ -379,14 +435,22 @@ def _ocx_set_repo_impl(rctx):
         project = project,
         index = _path_flag(rctx, attrs.index) if attrs.index else "",
         blob_dirs = [_path_flag(rctx, d) for d in attrs.blob_dirs],
+        patches = attrs.patches,
     ))
     if planned.error:
         fail(planned.error if planned.error.startswith("rules_ocx:") else "rules_ocx: " + planned.error)
 
     ocx_env = make_isolated_ocx_env(rctx, str(scratch_home))
+
+    # The sync lands in the scratch home the vendor run then reads; it does nothing under no_config.
+    synced = sync_managed_config_result(rctx, binary, ocx_env.env, is_windows)
+    if synced.error:
+        rctx.delete(scratch_home)
+        fail(synced.error)
+    configured = synced.configured
     result = execute_ocx(rctx, binary, planned.args, ocx_env.env, is_windows)
 
-    # Before any fail(): the scratch home and the output directory never outlive the call.
+    # Before any later fail(): the scratch home and the output directory never outlive the call.
     rctx.delete(scratch_home)
     problem = vendor_failure(planned.args, result.return_code, result.stderr, attrs.kind, attrs.hub)
     if not problem and not out.get_child("manifest.json").exists:
@@ -442,9 +506,9 @@ def _ocx_set_repo_impl(rctx):
         rctx.rename(rctx.path(move.src), rctx.path(move.dst))
     rctx.file("BUILD.bazel", build_file_content(manifest, files, stashed.moves))
 
-    # Only a digest-pinned root is a function of the lockfile.
+    # Only a digest-pinned root is a function of the lockfile, and a patched tree is not.
     pinned = attrs.tier == "project" or package_pinned(planned.identifier)
-    if pinned:
+    if set_reproducible(pinned, attrs.patches, ocx_env.env.get("OCX_VENDOR_PATCHES", ""), configured):
         return rctx.repo_metadata(reproducible = True)
     return None
 

@@ -21,7 +21,7 @@ load(
 # The four classes, and how many rows each carries. A count is what
 # catches a row that silently changed class — the per-row assertions below
 # only see the row they are on.
-_CLASS_SIZES = {"site": 10, "translucent": 2, "explicit": 2, "pinned": 4}
+_CLASS_SIZES = {"site": 11, "translucent": 2, "explicit": 2, "pinned": 4}
 
 # The rows `no_config` blanks.
 _HERMETIC = ["OCX_CONFIG"]

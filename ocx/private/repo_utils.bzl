@@ -59,6 +59,10 @@ OCX_ENV_CLASSES = {
     # whether a fetch connects, never which bytes it gets (digests do), so an
     # edit has nothing to invalidate.
     "OCX_EXTRA_CA_CERTS": _env("site"),
+    # Whether `ocx vendor` bakes the site's patches into the tree. A flag wins
+    # over it, so the `patches` attr decides first; `auto` leaves it to this
+    # value. Forwarded through getenv, so a changed value fetches again.
+    "OCX_VENDOR_PATCHES": _env("site"),
     # translucent: ambient value forwarded, but a rule attr overrides it and
     # no_config blanks the hermetic ones.
     "OCX_CONFIG": _env("translucent", attr = "config", path = True, hermetic = True, path_list = True),
@@ -341,11 +345,32 @@ def ambient_config_paths(is_windows, is_macos, env, no_config = False):
 
     return paths
 
+# The `patches` attr of the ocx.project and ocx.package tags, declared once.
+PATCHES_TAG_ATTR = attr.string(
+    default = "auto",
+    values = ["auto", "on", "off"],
+    doc = "Whether the vendored tree carries the site's patches (the ones `ocx exec` " +
+          "would apply). `auto`: the environment decides, through `OCX_VENDOR_PATCHES`. " +
+          "`on`: always. `off`: never. `on` and `off` need an ocx that has " +
+          "`--vendor-patches`. The tool names of a fact never depend on it.",
+)
+
 # The attr schema make_ocx_env() reads off ctx.attr.
 # Declared once, next to the functions that consume it: a rule splatting this
 # into its `attrs` is the contract, so the two cannot drift apart. Stardoc
 # sorts attributes alphabetically, so splatting changes no rendered doc.
 CONFIG_ATTRS = {
+    "patches": attr.string(
+        default = "auto",
+        values = ["auto", "on", "off"],
+        doc = "Whether the vendored tree carries the site's patches (the ones `ocx exec` " +
+              "would apply). `auto`: the environment decides, through `OCX_VENDOR_PATCHES`. " +
+              "`on`: always, with `--vendor-patches`. `off`: never, with `--no-vendor-patches`. " +
+              "`on` and `off` need an ocx that has the flag. Patches come from the managed " +
+              "config the rule syncs into its scratch home and from the config files. " +
+              "`no_config` drops the managed, user and home tiers; a `[patches]` section " +
+              "the system config locks, and the `config` file, still apply.",
+    ),
     "config": attr.label(
         allow_single_file = True,
         doc = "An ocx site config.toml (mirrors, registries) layered over the " +
@@ -718,16 +743,99 @@ def run_ocx(ctx, binary, args, env, what, is_windows, extra_hint = None):
     result = execute_ocx(ctx, binary, args, env, is_windows)
     if result.return_code == 0:
         return result.stdout
+    fail(ocx_failure_message(what, args, result, extra_hint(result.return_code) if extra_hint else ""))
+
+def ocx_failure_message(what, args, result, extra = ""):
+    """The message of a failed ocx run (pure): the exit code, argv, stderr and the hints.
+
+    Args:
+        what: short human description of the run.
+        args: argv after the binary.
+        result: the execution result (return_code, stderr).
+        extra: optional text appended as one more `hint:` line.
+
+    Returns:
+        The message, starting `rules_ocx:`.
+    """
     hint = SYSEXIT_HINTS.get(result.return_code, "")
-    extra = extra_hint(result.return_code) if extra_hint else ""
-    fail("rules_ocx: {} failed (exit {}): ocx {}\n{}{}{}".format(
+    return "rules_ocx: {} failed (exit {}): ocx {}\n{}{}{}".format(
         what,
         result.return_code,
         " ".join([str(a) for a in args]),
         result.stderr.strip(),
         "\nhint: " + hint if hint else "",
         "\nhint: " + extra if extra else "",
-    ))
+    )
+
+# The argv after the binary of the one `config` run a rule makes. It writes the
+# managed-config snapshot into the scratch OCX_HOME the run was given, and
+# nowhere else (AGENTS.md invariant 5).
+_SYNC_ARGV = ["--format", "json", "config", "update"]
+
+# Appended to the failure of the sync: ocx names the cause, this names the source.
+SYNC_HINT = ("the managed config comes from OCX_MANAGED_CONFIG or from a `[managed]` seed in a config file; " +
+             "fix the address or the registry access, or set no_config = True to ignore the managed config")
+
+# The first ocx that knows `--vendor-patches` and `--no-vendor-patches`.
+VENDOR_PATCHES_MIN_OCX = "0.7.0"
+
+def sync_report_configured(stdout):
+    """Reads the report of `ocx config update` (pure; never fails).
+
+    Args:
+        stdout: the report text (`--format json`).
+
+    Returns:
+        struct(configured, error): configured is False for status `not_configured`, True for any other status;
+        error is empty unless the text is not a JSON object.
+    """
+    text = stdout.strip()
+    report = json.decode(text, default = None) if text.startswith("{") else None
+    if type(report) != "dict":
+        return struct(configured = False, error = "rules_ocx: `ocx config update` printed no JSON report: {}".format(repr(text[:80])))
+    return struct(configured = report.get("status") != "not_configured", error = "")
+
+def sync_managed_config_result(ctx, binary, env, is_windows):
+    """Like `sync_managed_config`, but a failed sync is returned, not raised, so the caller can clean up first.
+
+    Args:
+        ctx: repository_ctx or module_ctx.
+        binary: path of the ocx executable.
+        env: the environment of the ocx run this sync precedes.
+        is_windows: host flag.
+
+    Returns:
+        struct(configured, error): error is empty unless the sync failed.
+    """
+    if truthy(env.get("OCX_NO_CONFIG")):
+        return struct(configured = False, error = "")
+    result = execute_ocx(ctx, binary, _SYNC_ARGV, env, is_windows)
+    if result.return_code != 0:
+        return struct(configured = False, error = ocx_failure_message("syncing the managed config (ocx config update)", _SYNC_ARGV, result, SYNC_HINT))
+    return sync_report_configured(result.stdout)
+
+def sync_managed_config(ctx, binary, env, is_windows):
+    """Syncs the managed config into the scratch OCX_HOME of `env`, before an ocx run that loads configuration.
+
+    With no managed source configured, ocx stores nothing and exits 0. A
+    failure fails the fetch with the exit code's hint and one that names the
+    source. Skipped under `OCX_NO_CONFIG`, which drops the managed tier. The
+    run gets the environment of the run it precedes, so both see the same
+    home, mirrors and credentials.
+
+    Args:
+        ctx: repository_ctx or module_ctx.
+        binary: path of the ocx executable.
+        env: the environment of the ocx run this sync precedes.
+        is_windows: host flag.
+
+    Returns:
+        True when a managed source was configured, False when none was or the sync was skipped.
+    """
+    synced = sync_managed_config_result(ctx, binary, env, is_windows)
+    if synced.error:
+        fail(synced.error)
+    return synced.configured
 
 def make_isolated_ocx_env(rctx, home):
     """Environment for one ocx call run against a throwaway OCX_HOME.
