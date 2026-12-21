@@ -89,6 +89,20 @@ UPDATE_ARGV = [
 ]
 
 
+# the sync helper and its test may build `config update`; `config setup` is refused there too
+CONFIG_UPDATE_FILES = ("ocx/private/repo_utils.bzl", "ocx/tests/repo_utils_test.bzl")
+CONFIG_UPDATE_ARGV = [
+    'x = ["--format", "json", "config", "update"]\n',
+    'run_ocx(ctx, binary, ["--format", "json", "config", "update"], env, "sync", False)\n',
+    'rctx.execute(["sh", "-c", "ocx --format json config update"])\n',
+]
+CONFIG_SETUP_ARGV = [
+    'x = ["--format", "json", "config", "setup"]\n',
+    'run_ocx(ctx, binary, ["--format", "json", "config", "setup"], env, "sync", False)\n',
+    'rctx.execute(["sh", "-c", "ocx --format json config setup"])\n',
+]
+
+
 def run(files):
     """files: {relative path: source} -> (exit code, stdout, stderr)."""
     with tempfile.TemporaryDirectory() as d:
@@ -136,6 +150,22 @@ def main():
         for src in UPDATE_ARGV:
             code, out, _ = run({rel: src})
             assert code == 1 and classes(out) == {"subcommand"}, f"{rel}: {src!r}: {out}"
+    # `config update` is allowed in the sync helper and its test only; `config setup` is refused in both
+    for rel in CONFIG_UPDATE_FILES:
+        for src in CONFIG_UPDATE_ARGV:
+            code, out, _ = run({rel: src})
+            assert code == 0, f"{rel}: {src!r} flagged: {out}"
+        for src in CONFIG_SETUP_ARGV:
+            code, out, _ = run({rel: src})
+            assert code == 1 and classes(out) == {"subcommand"}, f"{rel}: {src!r}: {out}"
+    # the allowance is per command: a forbidden command after an allowed one in one string is still found
+    for rel in CONFIG_UPDATE_FILES:
+        code, out, _ = run({rel: 'rctx.execute(["sh", "-c", "ocx config update && ocx config setup"])\n'})
+        assert code == 1 and classes(out) == {"subcommand"}, f"{rel}: chained command: {out}"
+    for rel in ("ocx/private/set_repo.bzl", "ocx/private/update_repo.bzl", "ocx/private/repo_utils.bzl.bak.bzl"):
+        for src in CONFIG_UPDATE_ARGV:
+            code, out, _ = run({rel: src})
+            assert code == 1 and classes(out) == {"subcommand"}, f"{rel}: {src!r}: {out}"
     code, out, _ = run({UPDATE: UPDATE_ARGV[0] + 'y = home + "/layers"\n'})
     assert code == 1 and classes(out) == {"home-path"}, out  # the allowance covers the two subcommands only
     code, out, _ = run({"ocx/x.tpl": "ocx env\n"})
@@ -174,7 +204,7 @@ def main():
         assert code == 2 and out == "" and "wrong ROOT" in err, (files, code, err)
     code, _, err = run({one: "x = 1\n"})
     assert code == 0 and "read 1 files" in err, err
-    print(f"ok: clean + {len(GREEN_EXTRA)} green + {len(RED)} red + update argv allowance + 4 exit-2 cases")
+    print(f"ok: clean + {len(GREEN_EXTRA)} green + {len(RED)} red + update argv allowance + config update allowance + 4 exit-2 cases")
 
 
 if __name__ == "__main__":

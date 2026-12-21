@@ -4,8 +4,8 @@
 """Unit tests for ocx/private/set_repo.bzl."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("//ocx/private:repo_utils.bzl", "SYSEXIT_HINTS", "make_isolated_ocx_env")
-load("//ocx/private:set_repo.bzl", "build_file_content", "cross_check", "launcher_error", "link_error", "manifest_only_hint", "package_pinned", "reserved_moves", "vendor_args", "vendor_failure", "walk_files")
+load("//ocx/private:repo_utils.bzl", "SYSEXIT_HINTS", "VENDOR_PATCHES_MIN_OCX", "make_isolated_ocx_env")
+load("//ocx/private:set_repo.bzl", "build_file_content", "cross_check", "launcher_error", "link_error", "manifest_only_hint", "package_pinned", "reserved_moves", "set_reproducible", "vendor_args", "vendor_failure", "vendor_flag_hint", "walk_files")
 load("//ocx/private:set_rules.bzl", "OcxSetInfo", "make_ocx_tool_rule", "ocx_set", "ocx_set_toolchain")
 load("//ocx/private:vendor_manifest.bzl", "parse_manifest")
 load(":testdata/vendor_manifest_example.bzl", "EXAMPLE")
@@ -441,6 +441,85 @@ failure_test = unittest.make(_failure_test_impl)
 manifest_only_hint_test = unittest.make(_manifest_only_hint_test_impl)
 vendor_args_test = unittest.make(_vendor_args_test_impl)
 
+def _patches_args(tier, **kwargs):
+    base = dict(tier = tier, out = "out", platform = "linux/amd64", groups = [], bindings = [], package = "ocx.sh/a/b:1" if tier == "package" else "")
+    return vendor_args(struct(**(base | kwargs)))
+
+def _vendor_args_patches_four_states_test_impl(ctx):
+    env = unittest.begin(ctx)
+    links = ["--symlink-mode", "skip", "--hardlink-mode", "copy"]
+    heads = {
+        "project": ["--format", "json", "vendor", "-o", "out", "-p", "linux/amd64"] + links,
+        "package": ["--format", "json", "package", "vendor", "-o", "out", "-p", "linux/amd64"] + links,
+    }
+    tails = {"project": [], "package": ["ocx.sh/a/b:1"]}
+    states = {
+        "absent": ({}, []),
+        "auto": ({"patches": "auto"}, []),
+        "on": ({"patches": "on"}, ["--vendor-patches"]),
+        "off": ({"patches": "off"}, ["--no-vendor-patches"]),
+    }
+    for tier in ["project", "package"]:
+        for state, (kwargs, flag) in states.items():
+            planned = _patches_args(tier, **kwargs)
+            asserts.equals(env, "", planned.error, "{} {}".format(tier, state))
+            asserts.equals(env, heads[tier] + flag + tails[tier], planned.args, "{} {}".format(tier, state))
+    bad = _patches_args("project", patches = "maybe")
+    asserts.true(env, "maybe" in bad.error, "an unknown value is refused")
+    asserts.equals(env, [], bad.args)
+    return unittest.end(env)
+
+def _manifest_only_args_carry_no_patches_flag_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for tier in ["project", "package"]:
+        plain = _patches_args(tier, manifest_only = True)
+        for patches in ["auto", "on", "off"]:
+            planned = _patches_args(tier, manifest_only = True, patches = patches)
+            asserts.equals(env, plain.args, planned.args, "{} {}: the manifest-only argv does not move".format(tier, patches))
+            for flag in ["--vendor-patches", "--no-vendor-patches"]:
+                asserts.false(env, flag in planned.args, "{} {}: {}".format(tier, patches, flag))
+    return unittest.end(env)
+
+vendor_args_patches_four_states_test = unittest.make(_vendor_args_patches_four_states_test_impl)
+manifest_only_args_carry_no_patches_flag_test = unittest.make(_manifest_only_args_carry_no_patches_flag_test_impl)
+
+def _set_reproducible_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.true(env, set_reproducible(True, "auto", ""), "control: pinned, auto, no variable")
+    asserts.true(env, set_reproducible(True, "off", ""), "off")
+    asserts.true(env, set_reproducible(True, "off", "1"), "off ignores the variable: the flag wins")
+    asserts.false(env, set_reproducible(False, "auto", ""), "an unpinned root")
+    asserts.false(env, set_reproducible(False, "off", ""), "an unpinned root, off")
+    asserts.false(env, set_reproducible(True, "on", ""), "on")
+    asserts.false(env, set_reproducible(True, "on", "1"), "on with the variable")
+    asserts.false(env, set_reproducible(True, "auto", "1"), "auto with the variable")
+    asserts.false(env, set_reproducible(True, "auto", "0"), "auto with any non-empty value")
+    asserts.false(env, set_reproducible(True, "auto", "", configured = True), "a configured source, auto")
+    asserts.false(env, set_reproducible(True, "off", "", configured = True), "a configured source, off")
+    return unittest.end(env)
+
+set_reproducible_test = unittest.make(_set_reproducible_test_impl)
+
+def _sysexit_hint_unknown_vendor_flag_test_impl(ctx):
+    env = unittest.begin(ctx)
+    base = ["--format", "json", "vendor", "-o", "out", "-p", "linux/amd64"]
+    for flag in ["--vendor-patches", "--no-vendor-patches"]:
+        stderr = "error: unexpected argument '{}' found".format(flag)
+        text = vendor_failure(base + [flag], 64, stderr)
+        asserts.true(env, "this ocx does not know " + flag in text, flag + ": " + text)
+        asserts.true(env, "ocx " + VENDOR_PATCHES_MIN_OCX + " or newer" in text, flag + " names the version")
+        asserts.true(env, "patches = \"auto\"" in text, flag + " names the way out")
+        asserts.true(env, SYSEXIT_HINTS[64] in text, flag + " keeps the exit hint")
+
+        # Only the flag named in the answer, in the exit that carries it.
+        asserts.equals(env, "", vendor_flag_hint(base + [flag], 64, "error: invalid platform"), flag + ": another usage error")
+        asserts.equals(env, "", vendor_flag_hint(base + [flag], 78, stderr), flag + ": another code")
+        asserts.equals(env, "", vendor_flag_hint(base, 64, stderr), flag + ": the flag was not given")
+    asserts.equals(env, "", vendor_flag_hint(base + ["--no-vendor-patches"], 64, "unexpected argument '--vendor-patches'"), "the other flag")
+    return unittest.end(env)
+
+sysexit_hint_unknown_vendor_flag_test = unittest.make(_sysexit_hint_unknown_vendor_flag_test_impl)
+
 _SET = "ocx/tests/testdata/set/"
 
 def _isolated_env_test_impl(ctx):
@@ -567,6 +646,10 @@ def set_repo_test_suite(name):
         failure_test,
         manifest_only_hint_test,
         vendor_args_test,
+        vendor_args_patches_four_states_test,
+        manifest_only_args_carry_no_patches_flag_test,
+        set_reproducible_test,
+        sysexit_hint_unknown_vendor_flag_test,
         isolated_env_test,
         root_digest_test,
         empty_expected_test,

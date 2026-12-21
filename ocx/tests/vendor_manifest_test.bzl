@@ -4,6 +4,7 @@
 """Unit tests for ocx/private/vendor_manifest.bzl."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
+load("//ocx/private:set_repo.bzl", "cross_check")
 load("//ocx/private:vendor_manifest.bzl", "parse_manifest", "tag_name_error")
 load(":testdata/vendor_manifest_example.bzl", "EXAMPLE")
 load(":testdata/vendor_manifest_only_example.bzl", "MANIFEST_ONLY")
@@ -290,6 +291,47 @@ def _tag_name_test_impl(ctx):
 example_test = unittest.make(_example_test_impl)
 schema_version_test = unittest.make(_schema_version_test_impl)
 shape_test = unittest.make(_shape_test_impl)
+_COMPANION = "p/2222222222222222"
+_COMPANION_DIGEST = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+
+def _patched_test_impl(ctx):
+    """A patched tree: `patches` on a package row, and a companion row with no `entrypoints_dir`."""
+    env = unittest.begin(ctx)
+    identity = {"identifier": "ocx.sh/site/ca:1", "pinned_identifier": "ocx.sh/site/ca@" + _COMPANION_DIGEST, "digest": _COMPANION_DIGEST}
+
+    def mutate(raw):
+        _vendor_package(raw)["patches"] = [identity]
+        raw["vendor"]["packages"].append(identity | {
+            "package_dir": _COMPANION,
+            "content_dir": _COMPANION + "/c",
+            "symlinks": [],
+            "hardlinks": [],
+        })
+
+    result = parse_manifest(_mutated(mutate))
+    asserts.equals(env, "", result.error)
+    m = result.manifest
+    asserts.equals(env, 2, len(m.vendor.packages))
+    asserts.equals(env, None, m.vendor.packages[1].entrypoints_dir, "a companion has no entrypoints_dir")
+    asserts.equals(env, _PKG + "/e", m.vendor.packages[0].entrypoints_dir)
+
+    # The report side equals the unpatched run's, so the fact still matches.
+    unpatched = parse_manifest(EXAMPLE).manifest
+    asserts.equals(env, unpatched.rows, m.rows)
+    asserts.equals(env, unpatched.roots, m.roots)
+    fact = struct(platform = m.platform, tools = m.rows, digest = _DIGEST, kind = "pinned", hub = "cmake")
+    asserts.equals(env, "", cross_check(m, fact), "cross_check passes for a patched tree")
+
+    # The companion row is checked like any other: its path must lie under its package_dir.
+    def escaping(raw):
+        mutate(raw)
+        raw["vendor"]["packages"][1]["content_dir"] = "p/3333333333333333/c"
+
+    asserts.true(env, parse_manifest(_mutated(escaping)).error != "", "a companion row is still checked")
+    return unittest.end(env)
+
+patched_test = unittest.make(_patched_test_impl)
+
 open_fields_test = unittest.make(_open_fields_test_impl)
 platform_test = unittest.make(_platform_test_impl)
 roots_and_rows_test = unittest.make(_roots_and_rows_test_impl)
@@ -315,6 +357,7 @@ def vendor_manifest_test_suite(name):
         schema_version_test,
         shape_test,
         open_fields_test,
+        patched_test,
         platform_test,
         roots_and_rows_test,
         manifest_only_test,

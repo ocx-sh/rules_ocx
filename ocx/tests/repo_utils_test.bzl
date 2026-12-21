@@ -9,13 +9,18 @@ load("//ocx/private:platforms.bzl", "host_info")
 load(
     "//ocx/private:repo_utils.bzl",
     "OCX_ENV_CLASSES",
+    "SYNC_HINT",
     "SYSEXIT_HINTS",
     "ambient_config_paths",
     "config_home_env",
     "is_absolute_path",
     "make_ocx_env",
+    "ocx_failure_message",
     "path_list_entry_error",
     "run_ocx",
+    "sync_managed_config",
+    "sync_managed_config_result",
+    "sync_report_configured",
     "truthy",
 )
 
@@ -256,16 +261,17 @@ _PASSTHROUGH_ENV = [
     "OCX_DEFAULT_REGISTRY",
     "OCX_MANAGED_CONFIG",
     "OCX_EXTRA_CA_CERTS",
+    "OCX_VENDOR_PATCHES",
     "OCX_CONFIG",
     "OCX_NO_CONFIG",
 ]
 
 def _passthrough_env_test_impl(ctx):
-    """All 12 forwarded env vars, and nothing else."""
+    """All 13 forwarded env vars, and nothing else."""
     env = unittest.begin(ctx)
     forwarded = [key for key, row in OCX_ENV_CLASSES.items() if row.cls in ["site", "translucent"]]
     asserts.equals(env, _PASSTHROUGH_ENV, forwarded)
-    asserts.equals(env, 12, len(forwarded))
+    asserts.equals(env, 13, len(forwarded))
 
     # The weakening pair is explicit-only: reading either with getenv() puts
     # an ambient value back in charge of what the build verifies and accepts,
@@ -655,6 +661,95 @@ is_absolute_path_test = unittest.make(_is_absolute_path_test_impl)
 truthy_test = unittest.make(_truthy_test_impl)
 sysexit_hints_test = unittest.make(_sysexit_hints_test_impl)
 
+def _sync_step_test_impl(ctx):
+    env = unittest.begin(ctx)
+    runs = []
+
+    def ctx_with(stdout):
+        # buildifier: disable=unused-variable
+        def execute(argv, environment = None, timeout = None):
+            runs.append(struct(argv = argv, env = environment))
+            return struct(return_code = 0, stdout = stdout, stderr = "")
+
+        return struct(execute = execute)
+
+    ocx_env = {"OCX_HOME": "/scratch/home", "OCX_MANAGED_CONFIG": "ocx.sh/site/config:1"}
+
+    # A configured source: the run is `config update` in the run's own environment.
+    configured = sync_managed_config(ctx_with('{"status":"updated","source":"ocx.sh/site/config:1"}'), "/bin/ocx", ocx_env, False)
+    asserts.true(env, configured, "a configured source")
+    asserts.true(env, sync_managed_config(ctx_with('{"status":"already_current"}'), "/bin/ocx", ocx_env, False), "already_current")
+    runs.pop()
+    asserts.equals(env, 1, len(runs))
+    asserts.equals(env, ["/bin/ocx", "--format", "json", "config", "update"], runs[0].argv)
+    asserts.equals(env, ocx_env, runs[0].env, "the environment of the run it precedes")
+
+    # Any status but not_configured is a configured source; ambient OCX_NO_CONFIG in the client environment
+    # still reaches ocx, which reports not_configured.
+    asserts.true(env, sync_report_configured('{"status":"already_current"}').configured)
+    asserts.false(env, sync_report_configured('{"status":"not_configured"}').configured)
+    asserts.equals(env, "", sync_report_configured('{"status":"updated"}').error)
+
+    # No source: ocx exits 0 and stores nothing.
+    asserts.false(env, sync_managed_config(ctx_with('{"status":"not_configured"}'), "/bin/ocx", {"OCX_HOME": "/h"}, False), "no source")
+    asserts.equals(env, 2, len(runs), "the run happened")
+
+    # no_config: no run at all, whatever the environment holds.
+    for value in ["1", "true", "yes"]:
+        before = len(runs)
+        skipped = sync_managed_config(ctx_with('{"status":"updated"}'), "/bin/ocx", ocx_env | {"OCX_NO_CONFIG": value}, False)
+        asserts.false(env, skipped, "no_config " + value)
+        asserts.equals(env, before, len(runs), "no_config {}: nothing ran".format(value))
+
+    # A falsy value does not skip the sync.
+    for value in ["0", "", "false"]:
+        before = len(runs)
+        ran = sync_managed_config(ctx_with('{"status":"updated"}'), "/bin/ocx", ocx_env | {"OCX_NO_CONFIG": value}, False)
+        asserts.true(env, ran, "OCX_NO_CONFIG='{}' still syncs".format(value))
+        asserts.equals(env, before + 1, len(runs), "OCX_NO_CONFIG='{}': the sync ran".format(value))
+    return unittest.end(env)
+
+sync_step_test = unittest.make(_sync_step_test_impl)
+
+def _sync_failure_hint_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.true(env, "OCX_MANAGED_CONFIG" in SYNC_HINT and "no_config" in SYNC_HINT, "the hint names the source and the way out")
+
+    # A failing `config update` reaches the hint, the exit code's hint and ocx's own stderr.
+    # buildifier: disable=unused-variable
+    def execute(argv, environment = None, timeout = None):
+        return struct(return_code = 69, stdout = "", stderr = "registry down\n")
+
+    synced = sync_managed_config_result(struct(execute = execute), "/bin/ocx", {"OCX_HOME": "/h"}, False)
+    asserts.false(env, synced.configured)
+    asserts.true(env, synced.error.startswith("rules_ocx: syncing the managed config"), synced.error)
+    asserts.true(env, "(exit 69)" in synced.error and "registry down" in synced.error, synced.error)
+    asserts.true(env, "hint: " + SYNC_HINT in synced.error, synced.error)
+    asserts.true(env, "hint: " + SYSEXIT_HINTS[69] in synced.error, synced.error)
+
+    # The pure builder: no extra hint, no extra line.
+    plain = ocx_failure_message("x", ["a"], struct(return_code = 1, stderr = "boom"))
+    asserts.equals(env, "rules_ocx: x failed (exit 1): ocx a\nboom", plain)
+    return unittest.end(env)
+
+sync_failure_hint_test = unittest.make(_sync_failure_hint_test_impl)
+
+def _sync_bad_report_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # A zero exit with no usable report is a returned error, not a raise: the caller deletes its scratch home first.
+    for text in ["", "  \n", "not json", '{"status":', "[]", '["status"]', '"x"', "null"]:
+        # buildifier: disable=unused-variable
+        def execute(argv, environment = None, timeout = None, text = text):
+            return struct(return_code = 0, stdout = text, stderr = "")
+
+        synced = sync_managed_config_result(struct(execute = execute), "/bin/ocx", {"OCX_HOME": "/h"}, False)
+        asserts.false(env, synced.configured, repr(text))
+        asserts.true(env, "printed no JSON report" in synced.error, "{}: {}".format(repr(text), synced.error))
+    return unittest.end(env)
+
+sync_bad_report_test = unittest.make(_sync_bad_report_test_impl)
+
 def repo_utils_test_suite(name):
     """Instantiates the repo_utils pure-helper test suite.
 
@@ -683,5 +778,8 @@ def repo_utils_test_suite(name):
         is_absolute_path_test,
         truthy_test,
         sysexit_hints_test,
+        sync_step_test,
+        sync_failure_hint_test,
+        sync_bad_report_test,
         *guards
     )

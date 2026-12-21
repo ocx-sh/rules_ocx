@@ -13,7 +13,7 @@ It is the one `ocx` document the rules parse.
 The rules read what the manifest lists (packages, tools, the launchers and symlinks written, and the platform) and nothing else about the store or the registry.
 The manifest holds no list of files: the set repository finds them by walking `l/` and `p/`, and runs `ocx vendor` with `--symlink-mode skip --hardlink-mode copy`, so a set holds real files only and the symlinks are declared back from `vendor.packages[].symlinks`.
 A manifest with another schema version fails the fetch and names the version it carries.
-`ocx vendor` writes no patch companions, so a patch configured in `ocx` never reaches a vendored set (see [The config chain](config-chain.md#patches)).
+`ocx vendor` writes no patch companions unless asked: with `patches` on, the rules bake the patches that `ocx exec` would apply into the tree, and they sync a managed config first (see [The config chain](config-chain.md#patches)).
 
 ## Tool sets
 

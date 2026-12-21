@@ -194,7 +194,7 @@ load("@rules_ocx//ocx:defs.bzl", "ocx_set_repo")
 
 ocx_set_repo(<a href="#ocx_set_repo-name">name</a>, <a href="#ocx_set_repo-allow_unverified">allow_unverified</a>, <a href="#ocx_set_repo-allow_yanked">allow_yanked</a>, <a href="#ocx_set_repo-bindings">bindings</a>, <a href="#ocx_set_repo-blob_dirs">blob_dirs</a>, <a href="#ocx_set_repo-config">config</a>, <a href="#ocx_set_repo-expected_digest">expected_digest</a>,
              <a href="#ocx_set_repo-expected_tools">expected_tools</a>, <a href="#ocx_set_repo-groups">groups</a>, <a href="#ocx_set_repo-hub">hub</a>, <a href="#ocx_set_repo-index">index</a>, <a href="#ocx_set_repo-kind">kind</a>, <a href="#ocx_set_repo-no_config">no_config</a>, <a href="#ocx_set_repo-ocx">ocx</a>, <a href="#ocx_set_repo-ocx_lock">ocx_lock</a>, <a href="#ocx_set_repo-ocx_toml">ocx_toml</a>, <a href="#ocx_set_repo-package">package</a>,
-             <a href="#ocx_set_repo-platform">platform</a>, <a href="#ocx_set_repo-tier">tier</a>)
+             <a href="#ocx_set_repo-patches">patches</a>, <a href="#ocx_set_repo-platform">platform</a>, <a href="#ocx_set_repo-tier">tier</a>)
 </pre>
 
 One platform's vendored tool set, produced by `ocx vendor`.
@@ -224,6 +224,7 @@ The repository holds the vendored tree, the generated `BUILD.bazel` and the
 | <a id="ocx_set_repo-ocx_lock"></a>ocx_lock |  The ocx.lock next to ocx_toml (project tier).   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
 | <a id="ocx_set_repo-ocx_toml"></a>ocx_toml |  The project ocx.toml (project tier).   | <a href="https://bazel.build/concepts/labels">Label</a> | optional |  `None`  |
 | <a id="ocx_set_repo-package"></a>package |  Package identifier (package tier), vendored as given: pin a tag to its digest yourself.   | String | optional |  `""`  |
+| <a id="ocx_set_repo-patches"></a>patches |  Whether the vendored tree carries the site's patches (the ones `ocx exec` would apply). `auto`: the environment decides, through `OCX_VENDOR_PATCHES`. `on`: always, with `--vendor-patches`. `off`: never, with `--no-vendor-patches`. `on` and `off` need an ocx that has the flag. Patches come from the managed config the rule syncs into its scratch home and from the config files. `no_config` drops the managed, user and home tiers; a `[patches]` section the system config locks, and the `config` file, still apply.   | String | optional |  `"auto"`  |
 | <a id="ocx_set_repo-platform"></a>platform |  ocx platform key to vendor for.   | String | required |  |
 | <a id="ocx_set_repo-tier"></a>tier |  Which `ocx vendor` form to call.   | String | required |  |
 

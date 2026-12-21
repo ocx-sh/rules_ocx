@@ -132,7 +132,8 @@ newer only.
    registry auth, no index/object-store layout knowledge, no lockfile
    parsing. The `ocx` CLI is the only interface. The `manifest.json` that
    `ocx vendor` writes is the one ocx document rules_ocx parses
-   (`ocx/private/vendor_manifest.bzl`); no other ocx report is read. The text
+   (`ocx/private/vendor_manifest.bzl`); the one other ocx report read is the `status` of
+   `ocx config update`, to learn whether a managed source was configured. The text
    of `ocx.lock` is stored in a fact and never parsed.
 2. `ocx vendor`, `ocx package vendor`, export and import are *experimental* in
    ocx 0.7.x: any 0.7.x release may change them, and the manifest carries no
@@ -143,8 +144,9 @@ newer only.
 3. Extension impls may read `module_ctx.os`, read the tag's `ocx.lock` with
    `module_ctx.read` (its `ocx.toml` only on a miss), walk and read every file
    of an index snapshot, read the `OCX_INSTALL_*` variables and
-   `RULES_OCX_UPDATE`, download ocx and run `ocx vendor --manifest-only`, and
-   only to compute facts that miss. Nothing else: no other getenv, no watch of ambient
+   `RULES_OCX_UPDATE`, download ocx and run `ocx config update` (the sync of invariant 5, with the
+   environment of the run it precedes, unless `no_config`) and
+   `ocx vendor --manifest-only`, and only to compute facts that miss. Nothing else: no other getenv, no watch of ambient
    config, never a credential or secret variable. The run inherits the process
    environment (see the env paragraph of the CLI contract). Everything else
    that touches the host stays in repository rules.
@@ -154,17 +156,24 @@ newer only.
    before it ever reaches a fail(). 83 to 87 are retired numbers
    (`ocx_exit::RETIRED`) and 88 is raised only by `--check`, which no rule
    runs: none has an entry.
-5. Managed config is hint-only — never run `ocx config setup/update` from a
-   repo rule, and likewise never `ocx self setup`, nor `ocx shell allow` /
-   `ocx shell revoke`, which write and delete the per-project consent stamp
-   under `$OCX_HOME/state/projects/`. `ocx vendor` writes no consent stamp.
+5. A rule syncs the managed config itself, into its own scratch home: it may
+   run `ocx config update` there (one helper, `sync_managed_config` in
+   `ocx/private/repo_utils.bzl`) and nothing more. `ocx config setup`, `ocx self
+   setup`, and `ocx shell allow` / `ocx shell revoke` (which write and delete
+   the per-project consent stamp under `$OCX_HOME/state/projects/`) stay
+   forbidden. The client's own home is never read or written. `ocx vendor`
+   writes no consent stamp.
 
 ## ocx CLI contract
 
 - The only ocx argv rules_ocx builds is `ocx --format json vendor …` and
   `ocx --format json package vendor …` (the extension adds `--manifest-only`,
   which writes the manifest and no files, and `--remote` for a `tag`
-  declaration), plus, only as the baked arguments of
+  declaration), plus `ocx --format json config update`
+  (the sync of a managed config into the scratch home, built only by
+  `sync_managed_config`; `scripts/check_ocx_interface.py` admits it in
+  `repo_utils.bzl` and its test and still refuses `config setup` everywhere),
+  plus, only as the baked arguments of
   the update targets (`bazel run @<name>//:update`), the two forms of the
   `update` command: `ocx --project <toml> update --no-pull …` and
   `ocx --index <dir> index update <identifier>`
@@ -267,11 +276,11 @@ newer only.
   `no_config`, the user file (`ambient_config_paths()`); the update targets are
   not watched.
 - Env handling is one classified table, `OCX_ENV_CLASSES`
-  (`ocx/private/repo_utils.bzl`), 18 rows in four classes:
-  - *site* (10, forwarded verbatim by repository rules): `OCX_MIRRORS`,
+  (`ocx/private/repo_utils.bzl`), 19 rows in four classes:
+  - *site* (11, forwarded verbatim by repository rules): `OCX_MIRRORS`,
     `OCX_INSECURE_REGISTRIES`, `OCX_OFFLINE`, `OCX_FROZEN`, `OCX_REMOTE`,
     `OCX_JOBS`, `OCX_INDEX`, `OCX_DEFAULT_REGISTRY`, `OCX_MANAGED_CONFIG`,
-    `OCX_EXTRA_CA_CERTS`.
+    `OCX_EXTRA_CA_CERTS`, `OCX_VENDOR_PATCHES`.
   - *translucent* (2, ambient unless a tag attr overrides): `OCX_CONFIG` (attr
     `config`; an ambient value is a path list, `:` on Unix and `;` on Windows,
     split without quote handling, each entry absolute and watched; the attr's
@@ -283,10 +292,10 @@ newer only.
     `OCX_QUIET` `0`, `OCX_NO_PROJECT` `1`, `OCX_NO_CONFIG_REFRESH` `1`. The
     update targets add `OCX_NO_CONSENT` `1`.
 
-  The getenv-declared passthrough is site ∪ translucent: 12 variables.
+  The getenv-declared passthrough is site ∪ translucent: 13 variables.
   `OCX_HOME` is resolved to a scratch directory, never forwarded. The extension
-  reads no variable of the table (invariant 3): its `ocx vendor --manifest-only`
-  run takes the pinned and explicit rows and the tag's attrs, and inherits the
+  reads no variable of the table (invariant 3): its `ocx config update` sync and its
+  `ocx vendor --manifest-only` run take the pinned and explicit rows and the tag's attrs, and inherits the
   rest of the process environment through `module_ctx.execute`. That is the
   design: routing configuration (mirrors, registries, index) and credentials
   must reach it, and any difference

@@ -59,6 +59,27 @@ A client that writes it decides what every other client receives, so an untruste
 Each set repository is fetched into a scratch `OCX_HOME` from digest-verified blobs, and the home of the machine is never read.
 A tampered home on one machine cannot reach the cache.
 
+## Keep patched trees consistent
+
+A patched tree depends on the environment and on a remote document: `OCX_VENDOR_PATCHES`, `OCX_MANAGED_CONFIG` and the config behind that address.
+Every client and CI lane that shares a cache must use one managed config address and one switch.
+Put both in the checked-in `.bazelrc`:
+
+```ini
+common --repo_env=OCX_VENDOR_PATCHES=1
+common --repo_env=OCX_MANAGED_CONFIG=registry.example/site/ocx-config@sha256:<digest>
+```
+
+A lane that writes the shared repository contents cache uses a digest-pinned or versioned address, or `patches = "off"`.
+A tag that moves behind an unchanged address is not fetched again, so the cached tree keeps the old config.
+
+Two pins close the gap:
+
+- `patches = "off"` keeps patches out of the set.
+- `no_config = True` drops the managed, user and home tiers, the managed config included. A `[patches]` section the system config locks, and the `config` file, still apply.
+
+A patched set is not reported `reproducible`.
+
 ## Know the limits
 
 - Empty directories of a package are not visible to actions on a remote executor.
