@@ -1,0 +1,8 @@
+exports_files(["requires_managed.toml"])
+
+genrule(
+    name = "probe",
+    outs = ["probe.txt"],
+    cmd = "$(execpath @tool//:probe) > $@",
+    tools = ["@tool//:probe"],
+)
