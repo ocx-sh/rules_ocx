@@ -2,16 +2,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The OCX Authors
 
-# Point the Bazel runs of this checkout at the ocx build named in e2e/rbe/ocx-under-test.txt: a canary build of
-# the ocx repository's main branch, pulled by digest with the ocx on PATH, signature-verified, SHA-256 taken from the
-# pulled file.
+# Point the Bazel runs of this checkout at the ocx build named in e2e/rbe/ocx-under-test.txt, pulled by digest with
+# the ocx on PATH, signature-verified, SHA-256 taken from the pulled file. The file has two forms:
+#   canary build of main (one line):
+#     ghcr.io/ocx-sh/ocx/cli[:tag]@sha256:<hex>
+#     signed by release.yml@refs/heads/main.
+#   pull request build (two lines, the second names the branch the build was dispatched on):
+#     ghcr.io/ocx-sh/dev/cli[:tag]@sha256:<hex>
+#     signer-ref: refs/heads/<branch>
+#     signed by release.yml@<that ref>, matched exactly. refs/heads/main is refused: a dev run on main is the
+#     canary track and lands in the release package.
+# Any other pairing of package and line is refused.
 # No pin file: no effect, the released ocx pin stays in force. Run by the `ci:*` and `deep:*` tasks and by the
 # `ocx-under-test` composite action, so the logic exists once.
 #
 # Effects: a marked block in .bazelrc.user of the root and of every examples/* and e2e/* module (each workspace rc imports it): `--lockfile_mode=off` and the pair
 # `--repo_env=OCX_INSTALL_BINARY[_SHA256]=...`, because the pair is not in the lockfile. Under GitHub Actions the
 # pair is also appended to $GITHUB_ENV for later steps (the rig tasks read OCX_INSTALL_BINARY).
-# The pin file is refused on the lane that writes the shared Bazel cache (a push to main), so a canary ocx never
+# The pin file is refused on the lane that writes the shared Bazel cache (any run on main), so a canary ocx never
 # lands in that cache.
 #
 # Environment: OCX (the ocx to pull with, default `ocx`), GITHUB_TOKEN and GITHUB_ACTOR (pull credentials when
@@ -28,8 +36,9 @@ if [[ ! -f "$pin" ]]; then
   [[ "${1:-}" == --guard ]] || echo "no e2e/rbe/ocx-under-test.txt: the released ocx pin stays in force"
   exit 0
 fi
-# The default branch writes the shared Bazel cache and a merge group is the last gate before it.
-if [[ ( "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/main ) || "${GITHUB_EVENT_NAME:-}" == merge_group ]]; then
+# The default branch writes the shared Bazel cache, whatever the event (push, dispatch, nightly schedule), and a
+# merge group is the last gate before it.
+if [[ "${GITHUB_REF:-}" == refs/heads/main || "${GITHUB_EVENT_NAME:-}" == merge_group ]]; then
   echo "::error::e2e/rbe/ocx-under-test.txt is set on the default branch or in a merge group; remove it before merging" >&2
   exit 1
 fi
@@ -47,24 +56,50 @@ if [[ -z "${GITHUB_TOKEN:-}" ]] && ! command -v curl > /dev/null 2>&1; then
 fi
 
 # `|| true`: a comment-only file must reach the format check below, not die on pipefail.
-identifier="$(grep -v '^[[:space:]]*\(#.*\)\?$' "$pin" | head -n 1 | tr -d '[:space:]' || true)"
-# Only the release package of the ocx repository (where its canary builds land), addressed by digest.
-if [[ ! "$identifier" =~ ^ghcr\.io/ocx-sh/ocx/cli(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]]; then
-  echo "::error::e2e/rbe/ocx-under-test.txt must hold ghcr.io/ocx-sh/ocx/cli[:tag]@sha256:<hex>" >&2
+lines=()
+while IFS= read -r line; do lines+=("$line"); done < <(grep -v '^[[:space:]]*\(#.*\)\?$' "$pin" || true)
+identifier="$(printf '%s' "${lines[0]:-}" | tr -d '[:space:]')"
+form_error="::error::e2e/rbe/ocx-under-test.txt must hold ghcr.io/ocx-sh/ocx/cli[:tag]@sha256:<hex> (a canary build of main), or ghcr.io/ocx-sh/dev/cli[:tag]@sha256:<hex> followed by a line signer-ref: refs/heads/<branch> (a pull request build)"
+# The release package (where canary builds land) or the dev package (pull request builds), addressed by digest.
+if [[ "$identifier" =~ ^ghcr\.io/ocx-sh/ocx/cli(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ && "${#lines[@]}" -eq 1 ]]; then
+  package=ocx/cli
+  scope="ghcr.io/ocx-sh/ocx/*"
+  signer_ref=refs/heads/main
+elif [[ "$identifier" =~ ^ghcr\.io/ocx-sh/dev/cli(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ && "${#lines[@]}" -eq 2 &&
+  "${lines[1]}" =~ ^[[:space:]]*signer-ref:[[:space:]]*([^[:space:]]*)[[:space:]]*$ ]]; then
+  package=dev/cli
+  scope="ghcr.io/ocx-sh/dev/*"
+  signer_ref="${BASH_REMATCH[1]}"
+  # A branch name git allows, narrowed to what cannot break out of the regexp or the TOML string (no quote,
+  # backslash, whitespace, `@`). `.` and `+` are the only regexp metacharacters left, escaped below.
+  if [[ ! "$signer_ref" =~ ^refs/heads/[A-Za-z0-9._+/-]+$ || "$signer_ref" == *..* || "$signer_ref" == *//* ||
+    "$signer_ref" == */.* || "$signer_ref" == */ || "$signer_ref" == *. ]]; then
+    echo "::error::signer-ref in e2e/rbe/ocx-under-test.txt is not a refs/heads/<branch> ref of a plain branch name" >&2
+    exit 1
+  fi
+  if [[ "$signer_ref" == refs/heads/main ]]; then
+    echo "::error::signer-ref refs/heads/main belongs to a canary build: use the ghcr.io/ocx-sh/ocx/cli package without the signer-ref line" >&2
+    exit 1
+  fi
+else
+  echo "$form_error" >&2
   exit 1
 fi
 
 scratch="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ocx-under-test.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
-# A canary build is signed by release.yml of the ocx repository, dispatched on main: the identity names that
-# workflow at refs/heads/main exactly, issued by GitHub's OIDC provider.
+# A build is signed by release.yml of the ocx repository, dispatched on main (canary) or on the pull request's
+# branch: the identity names that workflow at that ref exactly, issued by GitHub's OIDC provider. The ref is
+# escaped for the regexp (`\.`), then each backslash doubled for the TOML basic string.
+ref_regexp="$(printf '%s' "$signer_ref" | sed 's/[][\.+*?(){}|^$]/\\&/g')"
+ref_toml="${ref_regexp//\\/\\\\}"
 config="$scratch/ocx.toml"
-cat > "$config" <<'TOML'
+cat > "$config" <<TOML
 [[trust.policy]]
-scope = "ghcr.io/ocx-sh/ocx/*"
+scope = "$scope"
 signers = [
-  { kind = "keyless", identity_regexp = "^https://github\\.com/ocx-sh/ocx/\\.github/workflows/release\\.yml@refs/heads/main$", oidc_issuer = "https://token.actions.githubusercontent.com" },
+  { kind = "keyless", identity_regexp = "^https://github\\\\.com/ocx-sh/ocx/\\\\.github/workflows/release\\\\.yml@$ref_toml\$", oidc_issuer = "https://token.actions.githubusercontent.com" },
 ]
 TOML
 
@@ -75,7 +110,7 @@ else
   # ocx 0.6.5 answers a 401 on ghcr.io's referrers endpoint with an error instead of retrying with the anonymous
   # challenge, so the signature lookup fails on a public package. A pull-scoped bearer token from ghcr.io's token
   # service is the documented OCX_AUTH_<REGISTRY>_TOKEN form and reads it; it lives in this process only.
-  anon="$(curl -fsS --retry 3 'https://ghcr.io/token?scope=repository:ocx-sh/ocx/cli:pull' | jq -er '.token' || true)"
+  anon="$(curl -fsS --retry 3 "https://ghcr.io/token?scope=repository:ocx-sh/${package}:pull" | jq -er '.token' || true)"
   if [[ -z "$anon" ]]; then
     echo "::error::no anonymous pull token from ghcr.io and no GITHUB_TOKEN: the pull cannot be authenticated" >&2
     exit 1
@@ -114,8 +149,8 @@ fi
 memo="${memo_dir:+$memo_dir/ocx-under-test.memo}"
 binary=""
 if [[ -n "$memo" && -f "$memo" && ! -L "$memo" && -O "$memo" ]]; then
-  IFS=$'\t' read -r memo_id memo_binary memo_sha < "$memo" || true
-  if [[ "${memo_id:-}" == "$identifier" && "${memo_binary:-}" == "$memo_dir"/* && "${memo_binary:-}" != *..* && -f "${memo_binary:-}" && -n "${memo_sha:-}" && "$(sha256_of "$memo_binary")" == "$memo_sha" ]]; then
+  IFS=$'\t' read -r memo_id memo_binary memo_sha memo_signer < "$memo" || true
+  if [[ "${memo_id:-}" == "$identifier" && "${memo_signer:-}" == "$signer_ref" && "${memo_binary:-}" == "$memo_dir"/* && "${memo_binary:-}" != *..* && -f "${memo_binary:-}" && -n "${memo_sha:-}" && "$(sha256_of "$memo_binary")" == "$memo_sha" ]]; then
     binary="$memo_binary"
   fi
 fi
@@ -142,7 +177,7 @@ if [[ -z "$binary" ]]; then
     binary="$kept"
     # Rename a private temp file into place: a rename replaces a planted symlink instead of following it.
     memo_tmp="$(mktemp "$memo_dir/memo.XXXXXX")"
-    printf '%s\t%s\t%s\n' "$identifier" "$binary" "$(sha256_of "$binary")" > "$memo_tmp"
+    printf '%s\t%s\t%s\t%s\n' "$identifier" "$binary" "$(sha256_of "$binary")" "$signer_ref" > "$memo_tmp"
     mv -f "$memo_tmp" "$memo"
   fi
 fi
