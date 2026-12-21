@@ -1,0 +1,43 @@
+"""Fixture: site patches reach a vendored tool on opt-in.
+
+Driven by run.sh, which starts a local registry, publishes a tool, a companion and a managed
+config that patches the tool, and supplies the ocx under test. The registry address
+127.0.0.1:5077 below is a placeholder that run.sh rewrites in a
+staged copy. The tool prints the patched environment.
+"""
+
+module(name = "rules_ocx_e2e_patches")
+
+bazel_dep(name = "rules_ocx", version = "0.0.0")
+local_path_override(
+    module_name = "rules_ocx",
+    path = "../..",
+)
+
+ocx = use_extension("@rules_ocx//ocx:extensions.bzl", "ocx")
+
+# Three declarations of one package: only `patches` differs.
+ocx.package(
+    name = "tool_auto",
+    package = "127.0.0.1:5077/patches/tool:1.0.0",
+    platforms = ["linux/amd64"],
+)
+ocx.package(
+    name = "tool_off",
+    package = "127.0.0.1:5077/patches/tool:1.0.0",
+    patches = "off",
+    platforms = ["linux/amd64"],
+)
+ocx.package(
+    name = "tool_on",
+    package = "127.0.0.1:5077/patches/tool:1.0.0",
+    patches = "on",
+    platforms = ["linux/amd64"],
+)
+use_repo(ocx, "tool_auto", "tool_off", "tool_on")
+
+register_toolchains(
+    "@tool_auto//:all",
+    "@tool_off//:all",
+    "@tool_on//:all",
+)

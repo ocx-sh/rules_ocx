@@ -1,0 +1,5 @@
+# The build requires its managed config. The source named here is a placeholder that was never published: only
+# OCX_MANAGED_CONFIG, which overrides it, leads to a config that can be synced.
+[managed]
+source = "127.0.0.1:5077/patches/unpublished:1.0.0"
+required = true

@@ -1,0 +1,20 @@
+"""Fixture: a config file that requires a managed source, from module resolution on. Driven by ../run.sh, which rewrites the placeholder registry address 127.0.0.1:5077 in a staged copy."""
+
+module(name = "rules_ocx_e2e_patches_with_config")
+
+bazel_dep(name = "rules_ocx", version = "0.0.0")
+local_path_override(
+    module_name = "rules_ocx",
+    path = "../../..",
+)
+
+ocx = use_extension("@rules_ocx//ocx:extensions.bzl", "ocx")
+ocx.package(
+    name = "tool",
+    config = "//:requires_managed.toml",
+    package = "127.0.0.1:5077/patches/tool:1.0.0",
+    platforms = ["linux/amd64"],
+)
+use_repo(ocx, "tool")
+
+register_toolchains("@tool//:all")

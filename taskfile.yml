@@ -57,6 +57,7 @@ tasks:
       - defer: { task: junit:collect, vars: { DIR: ".", PREFIX: basic } }
       - "{{.BAZEL}} test --config=basic {{.CI_CFG}} --verbose_test_summary -- //..."
       - task: test:install-binary
+      - task: test:patches
       - task: test:no-runfiles
         if: '{{eq OS "linux"}}'
 
@@ -392,6 +393,11 @@ tasks:
     desc: Local-ocx install path — hash check, copy, immunity to later edits (Linux only)
     cmds:
       - BAZEL=bazelisk ocx exec -g test -- bash e2e/install_binary/run.sh
+
+  test:patches:
+    desc: Site patches in a vendored tool — local registry, managed config, the patches switch (Linux only; needs the ocx under test)
+    cmds:
+      - BAZEL=bazelisk ocx exec -g test -- bash e2e/patches/run.sh
 
   # A locally executed action gets no runfiles tree and no sandbox staging, so the launcher has only the runfiles
   # manifest; `bazel coverage` starts the same tools.

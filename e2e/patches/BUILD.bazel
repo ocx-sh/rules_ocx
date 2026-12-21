@@ -1,0 +1,14 @@
+# Each target runs the vendored tool in an action; its output is what run.sh compares.
+[
+    genrule(
+        name = "probe_" + variant,
+        outs = ["probe_" + variant + ".txt"],
+        cmd = "$(execpath @tool_" + variant + "//:probe) > $@",
+        tools = ["@tool_" + variant + "//:probe"],
+    )
+    for variant in [
+        "auto",
+        "off",
+        "on",
+    ]
+]
