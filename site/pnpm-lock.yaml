@@ -12,8 +12,8 @@ importers:
         specifier: 0.42.4
         version: 0.42.4(astro@7.3.5(@types/node@24.19.1)(yaml@2.9.1))(supports-color@5.5.0)
       '@ocx-sh/theme':
-        specifier: 0.5.0
-        version: 0.5.0(@astrojs/starlight@0.42.4(astro@7.3.5(@types/node@24.19.1)(yaml@2.9.1))(supports-color@5.5.0))(astro@7.3.5(@types/node@24.19.1)(yaml@2.9.1))
+        specifier: 0.8.1
+        version: 0.8.1(@astrojs/starlight@0.42.4(astro@7.3.5(@types/node@24.19.1)(yaml@2.9.1))(supports-color@5.5.0))(astro@7.3.5(@types/node@24.19.1)(yaml@2.9.1))
       astro:
         specifier: 7.3.5
         version: 7.3.5(@types/node@24.19.1)(yaml@2.9.1)
@@ -619,8 +619,8 @@ packages:
       '@emnapi/core': ^1.7.1 || ^2.0.0-alpha.4
       '@emnapi/runtime': ^1.7.1 || ^2.0.0-alpha.4
 
-  '@ocx-sh/theme@0.5.0':
-    resolution: {integrity: sha512-9hWcLd0iFGWVuUR5Qvs1zRQKaO9gMpWrnf/adO9lvYMuXiHKc2R2HPnOC/MwRGByRQlQSIv6oi5NMtUuQjtyYw==}
+  '@ocx-sh/theme@0.8.1':
+    resolution: {integrity: sha512-SofNTbn0mQ2BXlF36y3kbhpYj56gL1PMaT6yMznY9ZgBhGL7RNXM+are2NLex9MNFqky0CvqeN/e59Vy0+YjiQ==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -3596,10 +3596,9 @@ snapshots:
       '@tybys/wasm-util': 0.10.4
     optional: true
 
-  '@ocx-sh/theme@0.5.0(@astrojs/starlight@0.42.4(astro@7.3.5(@types/node@24.19.1)(yaml@2.9.1))(supports-color@5.5.0))(astro@7.3.5(@types/node@24.19.1)(yaml@2.9.1))':
+  '@ocx-sh/theme@0.8.1(@astrojs/starlight@0.42.4(astro@7.3.5(@types/node@24.19.1)(yaml@2.9.1))(supports-color@5.5.0))(astro@7.3.5(@types/node@24.19.1)(yaml@2.9.1))':
     dependencies:
       '@astrojs/sitemap': 3.7.4
-      '@pagefind/default-ui': 1.5.2
       '@zag-js/accordion': 1.44.0
       '@zag-js/async-list': 1.44.0
       '@zag-js/checkbox': 1.44.0
@@ -3628,6 +3627,7 @@ snapshots:
       asciinema-player: 3.15.1
       astro: 7.3.5(@types/node@24.19.1)(yaml@2.9.1)
       gemoji: 8.1.0
+      pagefind: 1.5.2
       shiki: 4.5.0
       temml: 0.14.0
     optionalDependencies:

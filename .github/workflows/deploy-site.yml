@@ -40,7 +40,7 @@ jobs:
         run: task ci:docs
       - name: Deploy
         id: deploy
-        uses: ocx-sh/website/.github/actions/deploy@e86b83014538975c186912e5038567c69b2f2f2c # v0.3.0
+        uses: ocx-sh/website/.github/actions/deploy@6e8878acfe6a37303c863efceff4e388c70da3f4 # v0.8.1
         with:
           dist: "site/dist"
           path: "/integrations/bazel/"
